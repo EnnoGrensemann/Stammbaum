@@ -108,7 +108,7 @@ fun ImageCropDialog(
                         .background(Color.Black)
                         .pointerInput(Unit) {
                             detectTransformGestures { _, panChange, zoomChange, _ ->
-                                val newZoom = (zoom * zoomChange).coerceIn(1f, 4f)
+                                val newZoom = (zoom * zoomChange).coerceIn(1f, 20f)
                                 val newPan = clampPan(pan + panChange, newZoom)
                                 zoom = newZoom
                                 pan = newPan
@@ -161,7 +161,7 @@ fun ImageCropDialog(
                         zoom = newZ
                         pan = clampPan(pan, newZ)
                     },
-                    valueRange = 1f..4f,
+                    valueRange = 1f..20f,
                     modifier = Modifier.fillMaxWidth()
                 )
 

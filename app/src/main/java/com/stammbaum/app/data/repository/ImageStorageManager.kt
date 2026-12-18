@@ -21,7 +21,7 @@ class ImageStorageManager(private val context: Context) {
         return if (file.exists()) file else null
     }
 
-    fun loadOrientedBitmapFromUri(uri: Uri, maxDim: Int = 1280): Bitmap? {
+    fun loadOrientedBitmapFromUri(uri: Uri, maxDim: Int = 2048): Bitmap? {
         return runCatching {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return null

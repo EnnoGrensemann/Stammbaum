@@ -91,7 +91,7 @@ fun FamilyTreeCanvas(
                 detectTransformGestures { centroid, pan, zoom, _ ->
                     val oldScale = currentScale
                     val oldPan = currentPanOffset
-                    val newScale = (oldScale * zoom).coerceIn(0.25f, 2.5f)
+                    val newScale = (oldScale * zoom).coerceIn(0.05f, 10f)
                     val factor = newScale / oldScale
                     val newPan = Offset(
                         x = centroid.x - (centroid.x - oldPan.x) * factor + pan.x,

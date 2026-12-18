@@ -135,7 +135,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         val availW = (canvasSize.width - padding * 2).coerceAtLeast(100f)
         val availH = (canvasSize.height - padding * 3).coerceAtLeast(100f)
 
-        val newScale = minOf(availW / contentW, availH / contentH, 1.2f).coerceIn(0.25f, 1.5f)
+        val newScale = minOf(availW / contentW, availH / contentH, 1.2f).coerceIn(0.05f, 1.5f)
         val centerX = (minX + maxX) / 2f
         val centerY = (minY + maxY) / 2f
         scale = newScale
