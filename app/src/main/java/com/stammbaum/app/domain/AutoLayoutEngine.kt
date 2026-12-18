@@ -144,36 +144,77 @@ object AutoLayoutEngine {
             assignRowPositions(ordered, y, partnerMap, computedPositions)
         }
 
-        // Pass 2: Bottom-up cluster-swap to minimize crossings with children below (e.g. when adding grandparents)
+        // Pass 2: Bottom-up optimization — order parent clusters so child rows have 0 crossings and 0 split siblings
         val reversedGens = rows.keys.sortedDescending()
         for (gen in reversedGens) {
             val clusters = rowClusters[gen] ?: continue
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
-            if (clusters.size > 1) {
-                var improved = true
-                var passes = 0
-                while (improved && passes < 8) {
-                    improved = false
-                    passes++
-                    for (i in 0 until clusters.size - 1) {
-                        val flatBefore = clusters.flatten()
-                        val crossBefore = countRowCrossings(flatBefore, parentsOf, computedPositions) +
-                            countRowCrossings(flatBefore, childrenOf, computedPositions)
-                        val tmp = clusters[i]
-                        clusters[i] = clusters[i + 1]
-                        clusters[i + 1] = tmp
-                        val flatAfter = clusters.flatten()
-                        val crossAfter = countRowCrossings(flatAfter, parentsOf, computedPositions) +
-                            countRowCrossings(flatAfter, childrenOf, computedPositions)
-                        if (crossAfter < crossBefore) {
-                            improved = true
-                        } else {
-                            clusters[i + 1] = clusters[i]
-                            clusters[i] = tmp
+            val childClusters = rowClusters[gen + 1]
+
+            if (clusters.size > 1 && childClusters != null) {
+                fun evaluateOrder(candidateClusters: List<List<PersonEntity>>): Int {
+                    val tempPositions = computedPositions.toMutableMap()
+                    assignRowPositions(candidateClusters.flatten(), y, partnerMap, tempPositions)
+
+                    // Simulate child row ordering under candidate parent positions
+                    val childY = (gen + 1 - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
+                    val simChildren = childClusters.map { cc ->
+                        if (cc.size == 2) {
+                            val x0 = parentsOf[cc[0].id]?.mapNotNull { tempPositions[it]?.first }?.average()
+                            val x1 = parentsOf[cc[1].id]?.mapNotNull { tempPositions[it]?.first }?.average()
+                            if (x0 != null && x1 != null && x0 > x1) listOf(cc[1], cc[0]) else cc
+                        } else cc
+                    }.sortedBy { cc ->
+                        val allPX = cc.flatMap { m -> parentsOf[m.id]?.mapNotNull { tempPositions[it]?.first }.orEmpty() }
+                        if (allPX.isNotEmpty()) allPX.average().toFloat() else cc.minOf { it.createdAt.toFloat() }
+                    }
+                    val flatChildren = simChildren.flatten()
+                    assignRowPositions(flatChildren, childY, partnerMap, tempPositions)
+
+                    val crossAbove = countRowCrossings(candidateClusters.flatten(), parentsOf, tempPositions)
+                    val crossBelow = countRowCrossings(flatChildren, parentsOf, tempPositions)
+                    val splitPenalty = countSplitSiblings(flatChildren, parentsOf)
+                    return crossAbove * 10 + crossBelow * 10 + splitPenalty * 20
+                }
+
+                var bestOrder = clusters.toList()
+                var bestCost = evaluateOrder(bestOrder)
+
+                if (clusters.size <= 6) {
+                    for (perm in permutations(clusters)) {
+                        val cost = evaluateOrder(perm)
+                        if (cost < bestCost) {
+                            bestCost = cost
+                            bestOrder = perm
+                        }
+                    }
+                } else {
+                    var improved = true
+                    var passes = 0
+                    val working = clusters.toMutableList()
+                    while (improved && passes < 8) {
+                        improved = false
+                        passes++
+                        for (i in 0 until working.size - 1) {
+                            val tmp = working[i]
+                            working[i] = working[i + 1]
+                            working[i + 1] = tmp
+                            val cost = evaluateOrder(working)
+                            if (cost < bestCost) {
+                                bestCost = cost
+                                bestOrder = working.toList()
+                                improved = true
+                            } else {
+                                working[i + 1] = working[i]
+                                working[i] = tmp
+                            }
                         }
                     }
                 }
+                clusters.clear()
+                clusters.addAll(bestOrder)
             }
+
             val ordered = clusters.flatten().toMutableList()
             rowOrders[gen] = ordered
             val desired = ordered.map { p ->
@@ -183,20 +224,9 @@ object AutoLayoutEngine {
             assignRowPositions(ordered, y, partnerMap, computedPositions, desiredCenterShift = desired)
         }
 
-        // Pass 3: Re-align child rows under the updated parent positions
+        // Pass 3: Re-align child rows under the optimized parent positions
         for ((gen, clusters) in rowClusters) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
-            if (clusters.size > 1) {
-                // Re-sort clusters by updated parent X
-                clusters.sortBy { cluster ->
-                    val allParentXs = cluster.flatMap { member ->
-                        parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
-                    }
-                    if (allParentXs.isNotEmpty()) allParentXs.average().toFloat()
-                    else cluster.minOf { computedPositions[it.id]?.first ?: 0f }
-                }
-            }
-            // Re-orient 2-person clusters to match updated parent X
             for (i in clusters.indices) {
                 val c = clusters[i]
                 if (c.size == 2) {
@@ -205,6 +235,15 @@ object AutoLayoutEngine {
                     if (x0 != null && x1 != null && x0 > x1) {
                         clusters[i] = listOf(c[1], c[0])
                     }
+                }
+            }
+            if (clusters.size > 1 && gen > minGen) {
+                clusters.sortBy { cluster ->
+                    val allParentXs = cluster.flatMap { member ->
+                        parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
+                    }
+                    if (allParentXs.isNotEmpty()) allParentXs.average().toFloat()
+                    else cluster.minOf { computedPositions[it.id]?.first ?: 0f }
                 }
             }
             val ordered = clusters.flatten().toMutableList()
@@ -283,6 +322,45 @@ object AutoLayoutEngine {
             }
         }
         return crossings
+    }
+
+    private fun countSplitSiblings(
+        row: List<PersonEntity>,
+        parentsOf: Map<String, List<String>>
+    ): Int {
+        val byParentSet = mutableMapOf<List<String>, MutableList<Int>>()
+        row.forEachIndexed { idx, p ->
+            val key = parentsOf[p.id]?.distinct()?.sorted().orEmpty()
+            if (key.isNotEmpty()) {
+                byParentSet.getOrPut(key) { mutableListOf() }.add(idx)
+            }
+        }
+        var splits = 0
+        for ((key, indices) in byParentSet) {
+            if (indices.size < 2) continue
+            val minIdx = indices.min()
+            val maxIdx = indices.max()
+            for (i in minIdx..maxIdx) {
+                val otherKey = parentsOf[row[i].id]?.distinct()?.sorted().orEmpty()
+                if (otherKey.isNotEmpty() && otherKey != key) {
+                    splits++
+                }
+            }
+        }
+        return splits
+    }
+
+    private fun <T> permutations(items: List<T>): List<List<T>> {
+        if (items.size <= 1) return listOf(items)
+        val result = mutableListOf<List<T>>()
+        for (i in items.indices) {
+            val head = items[i]
+            val rest = items.filterIndexed { index, _ -> index != i }
+            for (perm in permutations(rest)) {
+                result.add(listOf(head) + perm)
+            }
+        }
+        return result
     }
 
     fun suggestPositionNear(
