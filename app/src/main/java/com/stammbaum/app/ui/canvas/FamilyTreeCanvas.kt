@@ -67,18 +67,12 @@ fun FamilyTreeCanvas(
     onTransformChange: (newScale: Float, newPan: Offset) -> Unit,
     onCanvasSizeChanged: (IntSize) -> Unit,
     onPersonClick: (PersonEntity) -> Unit,
-    onPersonDragEnd: (personId: String, newX: Float, newY: Float) -> Unit,
     portraitFileProvider: (String?) -> File?,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val cardWidthPx = with(density) { AutoLayoutEngine.CARD_WIDTH.dp.toPx() }
     val cardHeightPx = with(density) { AutoLayoutEngine.CARD_HEIGHT.dp.toPx() }
-
-    // Track in-flight drag deltas per person so dragging feels 60fps smooth
-    var activeDragPersonId by remember { mutableStateOf<String?>(null) }
-    var activeDragDeltaX by remember { mutableFloatStateOf(0f) }
-    var activeDragDeltaY by remember { mutableFloatStateOf(0f) }
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
@@ -152,16 +146,7 @@ fun FamilyTreeCanvas(
         ) {
             val personMap = persons.associateBy { it.id }
 
-            fun effectivePosDp(p: PersonEntity): Pair<Float, Float> {
-                return if (p.id == activeDragPersonId) {
-                    Pair(
-                        p.posX + activeDragDeltaX / density.density,
-                        p.posY + activeDragDeltaY / density.density
-                    )
-                } else {
-                    Pair(p.posX, p.posY)
-                }
-            }
+            fun effectivePosDp(p: PersonEntity): Pair<Float, Float> = Pair(p.posX, p.posY)
 
             // Connection lines layer
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -298,33 +283,6 @@ fun FamilyTreeCanvas(
                             width = AutoLayoutEngine.CARD_WIDTH.dp,
                             height = AutoLayoutEngine.CARD_HEIGHT.dp
                         )
-                        .pointerInput(person.id) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    activeDragPersonId = person.id
-                                    activeDragDeltaX = 0f
-                                    activeDragDeltaY = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    activeDragDeltaX += dragAmount.x
-                                    activeDragDeltaY += dragAmount.y
-                                },
-                                onDragEnd = {
-                                    val newXDp = person.posX + activeDragDeltaX / density.density
-                                    val newYDp = person.posY + activeDragDeltaY / density.density
-                                    activeDragPersonId = null
-                                    activeDragDeltaX = 0f
-                                    activeDragDeltaY = 0f
-                                    onPersonDragEnd(person.id, newXDp, newYDp)
-                                },
-                                onDragCancel = {
-                                    activeDragPersonId = null
-                                    activeDragDeltaX = 0f
-                                    activeDragDeltaY = 0f
-                                }
-                            )
-                        }
                 )
             }
         }

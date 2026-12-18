@@ -219,9 +219,6 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 onPersonClick = { person ->
                     viewModel.selectPerson(person.id)
                 },
-                onPersonDragEnd = { personId, newX, newY ->
-                    viewModel.updatePersonCanvasPosition(personId, newX, newY)
-                },
                 portraitFileProvider = { viewModel.getPortraitFile(it) }
             )
 
