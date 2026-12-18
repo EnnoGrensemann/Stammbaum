@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +75,10 @@ fun FamilyTreeCanvas(
     val cardWidthPx = with(density) { AutoLayoutEngine.CARD_WIDTH.dp.toPx() }
     val cardHeightPx = with(density) { AutoLayoutEngine.CARD_HEIGHT.dp.toPx() }
 
+    val currentScale by rememberUpdatedState(scale)
+    val currentPanOffset by rememberUpdatedState(panOffset)
+    val currentOnTransformChange by rememberUpdatedState(onTransformChange)
+
     val primaryColor = MaterialTheme.colorScheme.primary
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
@@ -84,28 +89,31 @@ fun FamilyTreeCanvas(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged(onCanvasSizeChanged)
-            .pointerInput(scale, panOffset) {
+            .pointerInput(Unit) {
                 detectTransformGestures { centroid, pan, zoom, _ ->
-                    val oldScale = scale
+                    val oldScale = currentScale
+                    val oldPan = currentPanOffset
                     val newScale = (oldScale * zoom).coerceIn(0.25f, 2.5f)
                     val factor = newScale / oldScale
                     val newPan = Offset(
-                        x = centroid.x - (centroid.x - panOffset.x) * factor + pan.x,
-                        y = centroid.y - (centroid.y - panOffset.y) * factor + pan.y
+                        x = centroid.x - (centroid.x - oldPan.x) * factor + pan.x,
+                        y = centroid.y - (centroid.y - oldPan.y) * factor + pan.y
                     )
-                    onTransformChange(newScale, newPan)
+                    currentOnTransformChange(newScale, newPan)
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
-                        val targetScale = if (scale < 1.2f) 1.4f else 1.0f
-                        val factor = targetScale / scale
+                        val oldScale = currentScale
+                        val oldPan = currentPanOffset
+                        val targetScale = if (oldScale < 1.2f) 1.4f else 1.0f
+                        val factor = targetScale / oldScale
                         val newPan = Offset(
-                            x = tapOffset.x - (tapOffset.x - panOffset.x) * factor,
-                            y = tapOffset.y - (tapOffset.y - panOffset.y) * factor
+                            x = tapOffset.x - (tapOffset.x - oldPan.x) * factor,
+                            y = tapOffset.y - (tapOffset.y - oldPan.y) * factor
                         )
-                        onTransformChange(targetScale, newPan)
+                        currentOnTransformChange(targetScale, newPan)
                     }
                 )
             }

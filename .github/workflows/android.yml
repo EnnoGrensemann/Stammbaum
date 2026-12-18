@@ -43,10 +43,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.2
-          name: Stammbaum v1.1.2
+          tag_name: v1.1.3
+          name: Stammbaum v1.1.3
           body: |
-            Installierbare Android-APK für die **Stammbaum** App (v1.1.2).
+            Installierbare Android-APK für die **Stammbaum** App (v1.1.3).
+            - Fix: Butterweiches, flüssiges Wischen und Pinch-Zoomen auf der Stammbaum-Karte (Geste bricht nicht mehr nach einem Schritt ab)
             - Fix: ZIP-Export, ZIP-Import & GEDCOM-Export (Streams wurden vor dem Schreiben geschlossen)
             - Fix: Update-Prüfung unterstützt jetzt private GitHub-Repositories (optionaler Update-Token im Menü) und meldet HTTP-404-Fehler klar
             - Fix: Karten auf dem Stammbaum können nicht mehr einzeln verschoben werden
