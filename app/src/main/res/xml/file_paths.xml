@@ -3,4 +3,5 @@
     <files-path name="portraits" path="portraits/" />
     <cache-path name="camera_temp" path="camera_temp/" />
     <cache-path name="exports" path="exports/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

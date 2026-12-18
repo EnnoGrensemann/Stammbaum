@@ -43,10 +43,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: Stammbaum v1.0.0
+          tag_name: v1.1.0
+          name: Stammbaum v1.1.0
           body: |
-            Installierbare Android-APK für die **Stammbaum** App.
+            Installierbare Android-APK für die **Stammbaum** App (v1.1.0).
+            - App-interne Update-Funktion (prüft GitHub Releases, lädt neue APK & startet Installer)
             - Zoom- & wischbare Mindmap-Canvas
             - Schnelle Personen- & Beziehungsverknüpfung
             - Light & Dark Mode (Material Design 3 / Material You)

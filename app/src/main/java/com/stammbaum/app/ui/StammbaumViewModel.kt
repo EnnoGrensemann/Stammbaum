@@ -1,6 +1,7 @@
 package com.stammbaum.app.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,8 @@ import com.stammbaum.app.data.model.ParentChildSubType
 import com.stammbaum.app.data.model.PartnershipSubType
 import com.stammbaum.app.data.model.RelationshipType
 import com.stammbaum.app.data.model.ThemeMode
+import com.stammbaum.app.data.update.AppUpdateInfo
+import com.stammbaum.app.data.update.AppUpdateManager
 import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.domain.RelationshipResolver
 import com.stammbaum.app.domain.ResolvedRelation
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -29,6 +33,16 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data class Available(val info: AppUpdateInfo) : UpdateUiState
+    data class Downloading(val info: AppUpdateInfo, val progress: Float) : UpdateUiState
+    data class NeedsInstallPermission(val info: AppUpdateInfo, val apkFile: File) : UpdateUiState
+    data class ReadyToInstall(val info: AppUpdateInfo, val apkFile: File) : UpdateUiState
+    data class Error(val message: String) : UpdateUiState
+}
 
 enum class QuickRelationKind(val titleDe: String) {
     PARENT("Elternteil hinzufügen"),
@@ -69,12 +83,20 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
     private val app = application as StammbaumApp
     private val repo = app.repository
     private val prefs = app.themePreferences
+    private val updateManager = AppUpdateManager(app)
 
     private val _selectedPersonId = MutableStateFlow<String?>(null)
     private val _searchQuery = MutableStateFlow("")
 
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>()
     val messages = _messages.asSharedFlow()
+
+    init {
+        checkForUpdates(silent = true)
+    }
 
     val uiState: StateFlow<StammbaumUiState> = combine(
         repo.persons,
@@ -362,5 +384,73 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 _messages.emit("GEDCOM-Export fehlgeschlagen: ${err.localizedMessage ?: "Fehler"}")
             }
         }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) {
+                _updateState.value = UpdateUiState.Checking
+            }
+            updateManager.checkForUpdate()
+                .onSuccess { info ->
+                    if (info != null) {
+                        _updateState.value = UpdateUiState.Available(info)
+                    } else {
+                        _updateState.value = UpdateUiState.Idle
+                        if (!silent) {
+                            _messages.emit("App ist auf dem neuesten Stand")
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    if (silent) {
+                        _updateState.value = UpdateUiState.Idle
+                    } else {
+                        _updateState.value = UpdateUiState.Error(
+                            err.localizedMessage ?: "Update-Prüfung fehlgeschlagen"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate(info: AppUpdateInfo) {
+        viewModelScope.launch {
+            _updateState.value = UpdateUiState.Downloading(info, 0f)
+            updateManager.downloadApk(
+                downloadUrl = info.apkDownloadUrl,
+                expectedSizeBytes = info.apkSizeBytes,
+                onProgress = { progress ->
+                    _updateState.value = UpdateUiState.Downloading(info, progress)
+                }
+            ).onSuccess { apkFile ->
+                if (updateManager.canRequestPackageInstalls()) {
+                    _updateState.value = UpdateUiState.ReadyToInstall(info, apkFile)
+                } else {
+                    _updateState.value = UpdateUiState.NeedsInstallPermission(info, apkFile)
+                }
+            }.onFailure { err ->
+                _updateState.value = UpdateUiState.Error(
+                    err.localizedMessage ?: "Download fehlgeschlagen"
+                )
+            }
+        }
+    }
+
+    fun onInstallPermissionReturned() {
+        val current = _updateState.value
+        if (current is UpdateUiState.NeedsInstallPermission && updateManager.canRequestPackageInstalls()) {
+            _updateState.value = UpdateUiState.ReadyToInstall(current.info, current.apkFile)
+        }
+    }
+
+    fun buildUnknownSourcesSettingsIntent(): Intent =
+        updateManager.buildUnknownSourcesSettingsIntent()
+
+    fun buildInstallIntent(apkFile: File): Intent =
+        updateManager.buildInstallIntent(apkFile)
+
+    fun dismissUpdateDialog() {
+        _updateState.value = UpdateUiState.Idle
     }
 }

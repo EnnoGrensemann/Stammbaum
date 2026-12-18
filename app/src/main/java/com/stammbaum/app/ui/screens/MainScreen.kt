@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsBrightness
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -68,11 +70,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stammbaum.app.BuildConfig
 import com.stammbaum.app.data.local.PersonEntity
 import com.stammbaum.app.data.model.ThemeMode
 import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.StammbaumViewModel
+import com.stammbaum.app.ui.UpdateUiState
 import com.stammbaum.app.ui.canvas.FamilyTreeCanvas
 import com.stammbaum.app.ui.canvas.PersonAvatar
 import com.stammbaum.app.ui.sheets.LinkExistingPersonSheet
@@ -83,9 +87,16 @@ import java.time.LocalDate
 @Composable
 fun MainScreen(viewModel: StammbaumViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onInstallPermissionReturned()
+    }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
@@ -406,6 +417,15 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                         viewModel.setDynamicColor(!state.dynamicColor)
                                     }
                                 )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Nach Updates suchen (v${BuildConfig.VERSION_NAME})") },
+                                    leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.checkForUpdates(silent = false)
+                                    }
+                                )
                             }
                         }
                     }
@@ -637,5 +657,124 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 }
             }
         )
+    }
+
+    // In-App Update Dialog
+    when (val uState = updateState) {
+        UpdateUiState.Idle -> Unit
+
+        UpdateUiState.Checking -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissUpdateDialog() },
+                title = { Text("Suche nach Updates…") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Prüfe auf GitHub nach einer neuen Version.")
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
+                        Text("Abbrechen")
+                    }
+                }
+            )
+        }
+
+        is UpdateUiState.Available -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissUpdateDialog() },
+                title = { Text("Update verfügbar: v${uState.info.latestVersion}") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Aktuelle Version: v${uState.info.currentVersion}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (uState.info.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = uState.info.releaseNotes,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { viewModel.downloadAndInstallUpdate(uState.info) }) {
+                        Text("Herunterladen & installieren")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
+                        Text("Später")
+                    }
+                }
+            )
+        }
+
+        is UpdateUiState.Downloading -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Lade Update v${uState.info.latestVersion}…") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LinearProgressIndicator(
+                            progress = { uState.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "${(uState.progress * 100).toInt()} %",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+
+        is UpdateUiState.NeedsInstallPermission -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissUpdateDialog() },
+                title = { Text("Berechtigung erforderlich") },
+                text = {
+                    Text("Bitte erlaube in den Android-Einstellungen, dass Stammbaum App-Updates installieren darf. Danach wird die Installation fortgesetzt.")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            installPermissionLauncher.launch(viewModel.buildUnknownSourcesSettingsIntent())
+                        }
+                    ) {
+                        Text("Einstellungen öffnen")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
+                        Text("Abbrechen")
+                    }
+                }
+            )
+        }
+
+        is UpdateUiState.ReadyToInstall -> {
+            LaunchedEffect(uState.apkFile.absolutePath) {
+                context.startActivity(viewModel.buildInstallIntent(uState.apkFile))
+                viewModel.dismissUpdateDialog()
+            }
+        }
+
+        is UpdateUiState.Error -> {
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissUpdateDialog() },
+                title = { Text("Update fehlgeschlagen") },
+                text = { Text(uState.message) },
+                confirmButton = {
+                    TextButton(onClick = { viewModel.dismissUpdateDialog() }) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
     }
 }
