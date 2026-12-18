@@ -291,6 +291,10 @@ object RelationshipResolver {
             return parentsOf[nn]?.any { p -> areDerivedSiblings(p, au) } == true
         }
 
+        fun isDerivedGreatAuntUncle(gau: String, gnn: String): Boolean {
+            return parentsOf[gnn]?.any { p -> isDerivedAuntUncle(gau, p) } == true
+        }
+
         fun isDerivedCousin(a: String, b: String): Boolean {
             val pa = parentsOf[a] ?: return false
             val pb = parentsOf[b] ?: return false
@@ -308,6 +312,7 @@ object RelationshipResolver {
                 ExtendedSubType.GREAT_GRANDPARENT -> isDerivedGreatGrandparent(a, b) || isDerivedGreatGrandparent(b, a)
                 ExtendedSubType.AUNT_UNCLE,
                 ExtendedSubType.NIECE_NEPHEW -> isDerivedAuntUncle(a, b) || isDerivedAuntUncle(b, a)
+                ExtendedSubType.GREAT_AUNT_UNCLE -> isDerivedGreatAuntUncle(a, b) || isDerivedGreatAuntUncle(b, a)
                 ExtendedSubType.COUSIN -> isDerivedCousin(a, b)
                 ExtendedSubType.CUSTOM -> false
             }
