@@ -123,4 +123,101 @@ class AutoLayoutEngineTest {
         val maxSister = maxOf(gudrunX, claudiaX)
         assertThat(joachimX !in minSister..maxSister).isTrue()
     }
+
+    @Test
+    fun exact25PersonTreeAvoidsUpperAndMiddleCrossings() {
+        val wilma = PersonEntity(id = "wilma", firstName = "Wilma", lastName = "Remmers")
+        val weekeline = PersonEntity(id = "weekeline", firstName = "Weekeline", lastName = "Müller")
+        val christianSr = PersonEntity(id = "christianSr", firstName = "Christian", lastName = "Grensemann")
+        val elfriede = PersonEntity(id = "elfriede", firstName = "Elfriede", lastName = "Grensemann")
+
+        val joachim = PersonEntity(id = "joachim", firstName = "Joachim", lastName = "Pottast")
+        val gudrun = PersonEntity(id = "gudrun", firstName = "Gudrun", lastName = "Remmers-Pottast")
+        val claudia = PersonEntity(id = "claudia", firstName = "Claudia", lastName = "Remmers-Müller")
+        val folker = PersonEntity(id = "folker", firstName = "Folker", lastName = "Müller")
+        val jans = PersonEntity(id = "jans", firstName = "Jans", lastName = "Müller")
+        val sylvia = PersonEntity(id = "sylvia", firstName = "Sylvia", lastName = "Müller")
+        val christa = PersonEntity(id = "christa", firstName = "Christa", lastName = "Grensemann")
+        val ewald = PersonEntity(id = "ewald", firstName = "Ewald", lastName = "Grensemann")
+        val gerd = PersonEntity(id = "gerd", firstName = "Gerd", lastName = "Grensemann")
+        val johanne = PersonEntity(id = "johanne", firstName = "Johanne", lastName = "Grensemann")
+        val annemarie = PersonEntity(id = "annemarie", firstName = "Annemarie", lastName = "Grensemann")
+        val holger = PersonEntity(id = "holger", firstName = "Holger", lastName = "Buller")
+
+        val ella = PersonEntity(id = "ella", firstName = "Ella", lastName = "Pottast")
+        val tomke = PersonEntity(id = "tomke", firstName = "Tomke", lastName = "Grensemann")
+        val enno = PersonEntity(id = "enno", firstName = "Enno", lastName = "Grensemann")
+        val amke = PersonEntity(id = "amke", firstName = "Amke", lastName = "Grensemann")
+        val andreas = PersonEntity(id = "andreas", firstName = "Andreas", lastName = "Buß")
+        val christianJr = PersonEntity(id = "christianJr", firstName = "Christian", lastName = "Grensemann")
+        val angela = PersonEntity(id = "angela", firstName = "Angela", lastName = "Grensemann")
+
+        val merle = PersonEntity(id = "merle", firstName = "Merle", lastName = "Buß")
+        val marje = PersonEntity(id = "marje", firstName = "Marje", lastName = "Buß")
+
+        val persons = listOf(
+            wilma, weekeline, christianSr, elfriede,
+            joachim, gudrun, claudia, folker, jans, sylvia, christa, ewald, gerd, johanne, annemarie, holger,
+            ella, tomke, enno, amke, andreas, christianJr, angela,
+            merle, marje
+        )
+
+        val rels = listOf(
+            // Gen 0 -> Gen 1
+            RelationshipEntity(fromPersonId = "wilma", toPersonId = "gudrun", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "wilma", toPersonId = "claudia", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "weekeline", toPersonId = "folker", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "weekeline", toPersonId = "jans", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christianSr", toPersonId = "elfriede", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "christianSr", toPersonId = "ewald", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "elfriede", toPersonId = "ewald", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christianSr", toPersonId = "gerd", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "elfriede", toPersonId = "gerd", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christianSr", toPersonId = "annemarie", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "elfriede", toPersonId = "annemarie", type = RelationshipType.PARENT_CHILD),
+
+            // Gen 1 partnerships
+            RelationshipEntity(fromPersonId = "joachim", toPersonId = "gudrun", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "claudia", toPersonId = "folker", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "jans", toPersonId = "sylvia", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "christa", toPersonId = "ewald", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "gerd", toPersonId = "johanne", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "annemarie", toPersonId = "holger", type = RelationshipType.PARTNERSHIP),
+
+            // Gen 1 -> Gen 2
+            RelationshipEntity(fromPersonId = "gudrun", toPersonId = "ella", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "joachim", toPersonId = "ella", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "claudia", toPersonId = "tomke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "folker", toPersonId = "tomke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christa", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christa", toPersonId = "amke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "amke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "gerd", toPersonId = "christianJr", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "johanne", toPersonId = "christianJr", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "gerd", toPersonId = "angela", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "johanne", toPersonId = "angela", type = RelationshipType.PARENT_CHILD),
+
+            // Gen 2 partnerships & Gen 2 -> Gen 3
+            RelationshipEntity(fromPersonId = "tomke", toPersonId = "enno", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "amke", toPersonId = "merle", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "andreas", toPersonId = "merle", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "amke", toPersonId = "marje", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "andreas", toPersonId = "marje", type = RelationshipType.PARENT_CHILD)
+        )
+
+        val laidOut = AutoLayoutEngine.layout(persons, rels, forceAll = true).associateBy { it.id }
+
+        // 1. Christian & Elfriede must be to the right of Jans (so their stem doesn't cross Weekeline -> Folker/Jans)
+        val weekelineX = laidOut.getValue("weekeline").posX
+        val jansX = laidOut.getValue("jans").posX
+        val christianSrX = laidOut.getValue("christianSr").posX
+        assertThat(christianSrX).isGreaterThan(weekelineX)
+        assertThat(christianSrX).isGreaterThan(jansX)
+
+        // 2. Gerd & Johanne's children (Christian Jr, Angela) must be to the right of Ewald & Christa's children (Enno, Amke)
+        val amkeX = laidOut.getValue("amke").posX
+        val christianJrX = laidOut.getValue("christianJr").posX
+        assertThat(christianJrX).isGreaterThan(amkeX)
+    }
 }

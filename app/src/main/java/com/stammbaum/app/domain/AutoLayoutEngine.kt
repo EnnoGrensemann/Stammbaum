@@ -7,8 +7,8 @@ import com.stammbaum.app.data.model.RelationshipType
 import kotlin.math.abs
 
 object AutoLayoutEngine {
-    const val CARD_WIDTH = 156f
-    const val CARD_HEIGHT = 132f
+    const val CARD_WIDTH = 168f
+    const val CARD_HEIGHT = 138f
     const val AVATAR_SIZE = 64f
     const val HORIZONTAL_GAP = 32f
     const val PARTNER_GAP = 28f
@@ -323,25 +323,11 @@ object AutoLayoutEngine {
             val shift = -totalW / 2f - starts.first()
             for (i in starts.indices) starts[i] += shift
         } else {
-            // Pull back from right to left if a cluster with desiredStart was pushed right
-            // and shifting earlier clusters left (within gap) reduces error
             for (i in clusters.indices.reversed()) {
                 val ideal = desiredStarts[i] ?: continue
                 if (starts[i] > ideal) {
                     val minAllowed = if (i == 0) Float.NEGATIVE_INFINITY else starts[i - 1] + widths[i - 1] + HORIZONTAL_GAP
                     starts[i] = maxOf(ideal, minAllowed)
-                }
-            }
-        }
-
-        // Compact excessive empty gaps (> HORIZONTAL_GAP * 2.2) so tree doesn't stretch too wide
-        val maxAllowedGap = HORIZONTAL_GAP * 2.2f
-        if (clusters.size > 1) {
-            for (i in 1 until clusters.size) {
-                val prevEnd = starts[i - 1] + widths[i - 1]
-                if (starts[i] - prevEnd > maxAllowedGap) {
-                    val excess = (starts[i] - prevEnd) - maxAllowedGap
-                    starts[i] -= excess
                 }
             }
         }

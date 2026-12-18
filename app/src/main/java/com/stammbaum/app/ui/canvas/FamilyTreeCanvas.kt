@@ -77,11 +77,21 @@ fun FamilyTreeCanvas(
     val currentPanOffset by rememberUpdatedState(panOffset)
     val currentOnTransformChange by rememberUpdatedState(onTransformChange)
 
+    val backgroundColor = MaterialTheme.colorScheme.background
     val lineColor = MaterialTheme.colorScheme.outline
     val partnerColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val errorColor = MaterialTheme.colorScheme.error
     val gridDotColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+    val branchColors = remember(lineColor, partnerColor, secondaryColor, tertiaryColor) {
+        listOf(
+            lineColor,
+            secondaryColor.copy(alpha = 0.85f),
+            tertiaryColor.copy(alpha = 0.85f),
+            partnerColor.copy(alpha = 0.75f)
+        )
+    }
 
     Box(
         modifier = modifier
@@ -269,8 +279,9 @@ fun FamilyTreeCanvas(
 
                 // Assign distinct vertical lanes when two family buses on the same row overlap horizontally
                 val laneSpacing = 12.dp.toPx()
+                val haloWidth = 6.dp.toPx()
                 val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
-                for (spec in busSpecs.sortedBy { it.busMaxX - it.busMinX }) {
+                for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
                     val bandKey = (spec.minChildTopY / 20f).roundToInt()
                     var lane = 0
                     while (true) {
@@ -289,20 +300,12 @@ fun FamilyTreeCanvas(
                     val minBusY = spec.stemY + 10.dp.toPx()
                     val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
                     val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                    val branchColor = branchColors[specIndex % branchColors.size]
 
-                    // Vertical stem down from parent/couple midpoint to busY
-                    drawLine(
-                        color = lineColor,
-                        start = Offset(spec.stemX, spec.stemY),
-                        end = Offset(spec.stemX, busY),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round
-                    )
-
-                    // Horizontal bus line across all children
+                    // Horizontal bus line across all children (drawn first so vertical stems cross cleanly over)
                     if (abs(spec.busMaxX - spec.busMinX) > 1f) {
                         drawLine(
-                            color = lineColor,
+                            color = branchColor,
                             start = Offset(spec.busMinX, busY),
                             end = Offset(spec.busMaxX, busY),
                             strokeWidth = strokeWidth,
@@ -310,12 +313,35 @@ fun FamilyTreeCanvas(
                         )
                     }
 
+                    // Background halo + vertical stem down from parent/couple midpoint to busY
+                    drawLine(
+                        color = backgroundColor,
+                        start = Offset(spec.stemX, spec.stemY + 4.dp.toPx()),
+                        end = Offset(spec.stemX, busY - 2.dp.toPx()),
+                        strokeWidth = haloWidth,
+                        cap = StrokeCap.Butt
+                    )
+                    drawLine(
+                        color = branchColor,
+                        start = Offset(spec.stemX, spec.stemY),
+                        end = Offset(spec.stemX, busY),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round
+                    )
+
                     // Vertical drops down to each child's avatar top
                     for (child in spec.children) {
                         val cx = centerX(child)
                         val cy = topY(child)
                         drawLine(
-                            color = lineColor,
+                            color = backgroundColor,
+                            start = Offset(cx, busY + 2.dp.toPx()),
+                            end = Offset(cx, cy - 2.dp.toPx()),
+                            strokeWidth = haloWidth,
+                            cap = StrokeCap.Butt
+                        )
+                        drawLine(
+                            color = branchColor,
                             start = Offset(cx, busY),
                             end = Offset(cx, cy),
                             strokeWidth = strokeWidth,
@@ -452,7 +478,9 @@ private fun PersonNodeCard(
 
         Text(
             text = person.fullName,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                lineHeight = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp)
+            ),
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
