@@ -32,9 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stammbaum.app.data.local.PersonEntity
+import com.stammbaum.app.data.local.RelationshipEntity
 import com.stammbaum.app.data.model.ExtendedSubType
 import com.stammbaum.app.data.model.ParentChildSubType
 import com.stammbaum.app.data.model.PartnershipSubType
+import com.stammbaum.app.domain.RelationshipSuggestions
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.QuickRelationKind
 import com.stammbaum.app.ui.canvas.PersonAvatar
@@ -45,6 +47,7 @@ import java.io.File
 fun LinkExistingPersonSheet(
     relationContext: QuickRelationContext,
     allPersons: List<PersonEntity>,
+    allRelationships: List<RelationshipEntity>,
     portraitFileProvider: (String?) -> File?,
     onDismiss: () -> Unit,
     onSelectPerson: (
@@ -71,9 +74,24 @@ fun LinkExistingPersonSheet(
     var extendedSubType by remember { mutableStateOf(ExtendedSubType.AUNT_UNCLE) }
     var customExtendedLabel by remember { mutableStateOf("") }
 
-    val candidates = remember(allPersons, query, relationContext.anchorPerson.id) {
+    val suggestions = remember(allPersons, allRelationships, relationContext, query) {
+        RelationshipSuggestions.suggestCandidates(
+            anchor = relationContext.anchorPerson,
+            kind = relationContext.kind,
+            allPersons = allPersons,
+            relationships = allRelationships
+        ).filter {
+            query.isBlank() ||
+                it.person.fullName.contains(query, ignoreCase = true) ||
+                (it.person.birthName?.contains(query, ignoreCase = true) == true)
+        }
+    }
+
+    val suggestedIds = remember(suggestions) { suggestions.map { it.person.id }.toSet() }
+
+    val otherCandidates = remember(allPersons, query, relationContext.anchorPerson.id, suggestedIds) {
         allPersons
-            .filter { it.id != relationContext.anchorPerson.id }
+            .filter { it.id != relationContext.anchorPerson.id && it.id !in suggestedIds }
             .filter {
                 query.isBlank() ||
                     it.fullName.contains(query, ignoreCase = true) ||
@@ -122,15 +140,52 @@ fun LinkExistingPersonSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 360.dp)
             ) {
-                items(candidates, key = { it.id }) { person ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
+                if (suggestions.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Vorschläge",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(suggestions, key = { "sug-${it.person.id}" }) { sug ->
+                        CandidateRow(
+                            person = sug.person,
+                            badgeText = sug.reason,
+                            portraitFile = portraitFileProvider(sug.person.photoPath),
+                            highlighted = true,
+                            onClick = {
+                                onSelectPerson(
+                                    sug.person,
+                                    partnershipSubType,
+                                    parentChildSubType,
+                                    extendedSubType,
+                                    customExtendedLabel
+                                )
+                            }
+                        )
+                    }
+                }
+
+                if (otherCandidates.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = if (suggestions.isNotEmpty()) "Weitere Personen" else "Personen",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = if (suggestions.isNotEmpty()) 6.dp else 2.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(otherCandidates, key = { it.id }) { person ->
+                        CandidateRow(
+                            person = person,
+                            badgeText = null,
+                            portraitFile = portraitFileProvider(person.photoPath),
+                            highlighted = false,
+                            onClick = {
                                 onSelectPerson(
                                     person,
                                     partnershipSubType,
@@ -139,31 +194,11 @@ fun LinkExistingPersonSheet(
                                     customExtendedLabel
                                 )
                             }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(10.dp)
-                        ) {
-                            PersonAvatar(
-                                person = person,
-                                portraitFile = portraitFileProvider(person.photoPath),
-                                sizeDp = 42
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(person.fullName, style = MaterialTheme.typography.titleSmall)
-                                if (person.displayLifeSpan.isNotEmpty()) {
-                                    Text(
-                                        person.displayLifeSpan,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
+                        )
                     }
                 }
-                if (candidates.isEmpty()) {
+
+                if (suggestions.isEmpty() && otherCandidates.isEmpty()) {
                     item {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -172,6 +207,55 @@ fun LinkExistingPersonSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CandidateRow(
+    person: PersonEntity,
+    badgeText: String?,
+    portraitFile: File?,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(10.dp)
+        ) {
+            PersonAvatar(
+                person = person,
+                portraitFile = portraitFile,
+                sizeDp = 42
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(person.fullName, style = MaterialTheme.typography.titleSmall)
+                if (!badgeText.isNullOrBlank()) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (person.displayLifeSpan.isNotEmpty()) {
+                    Text(
+                        person.displayLifeSpan,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

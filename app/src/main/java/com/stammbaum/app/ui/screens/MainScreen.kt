@@ -592,6 +592,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         LinkExistingPersonSheet(
             relationContext = linkCtx,
             allPersons = state.persons,
+            allRelationships = state.relationships,
             portraitFileProvider = { viewModel.getPortraitFile(it) },
             onDismiss = { linkExistingContext = null },
             onSelectPerson = { target, partSub, pcSub, extSub, customLabel ->

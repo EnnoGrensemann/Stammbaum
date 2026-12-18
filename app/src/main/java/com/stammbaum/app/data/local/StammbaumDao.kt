@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.Update
+import androidx.room.Upsert
 import com.stammbaum.app.data.model.FlexibleDate
 import com.stammbaum.app.data.model.Gender
 import com.stammbaum.app.data.model.RelationshipType
@@ -54,10 +55,10 @@ interface StammbaumDao {
     @Query("SELECT * FROM relationships")
     suspend fun getAllRelationshipsOnce(): List<RelationshipEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertPerson(person: PersonEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertPersons(persons: List<PersonEntity>)
 
     @Update

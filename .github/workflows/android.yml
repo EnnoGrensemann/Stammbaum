@@ -51,10 +51,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.6
-          name: Stammbaum v1.1.6
+          tag_name: v1.1.7
+          name: Stammbaum v1.1.7
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.6).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.7).
+            - Fix: Beim Bearbeiten einer Person (z. B. Bild hinzufügen) bleiben jetzt alle Beziehungen erhalten (Upsert statt Replace)
+            - Neu: Intelligente Verbindungsvorschläge ganz oben beim Verknüpfen bestehender Personen (z. B. Partner der Eltern, Kinder des Partners, gemeinsame Eltern)
             - Fix: Gemeinsame Eltern ohne eingetragene Partnerschaft werden jetzt ebenfalls sauber nebeneinander platziert und dezent verbunden
             - Neu: Nicht-eheliche Partnerschaften werden gestrichelt und dezenter dargestellt (nur Ehen durchgezogen)
             - Fix: Einheitliche Release-Signatur (Keystore), damit zukünftige In-App-Updates ohne Konflikt direkt installiert werden können
