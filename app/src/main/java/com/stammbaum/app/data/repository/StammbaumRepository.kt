@@ -43,7 +43,15 @@ class StammbaumRepository(
     suspend fun recomputeAndSaveLayout() = withContext(Dispatchers.IO) {
         val allPersons = dao.getAllPersonsOnce()
         if (allPersons.isEmpty()) return@withContext
-        val allRelationships = dao.getAllRelationshipsOnce()
+        var allRelationships = dao.getAllRelationshipsOnce()
+        val redundantIds = com.stammbaum.app.domain.RelationshipResolver
+            .findRedundantExtendedRelationshipIds(allRelationships)
+        if (redundantIds.isNotEmpty()) {
+            for (id in redundantIds) {
+                dao.deleteRelationshipById(id)
+            }
+            allRelationships = dao.getAllRelationshipsOnce()
+        }
         val updated = com.stammbaum.app.domain.AutoLayoutEngine.layout(
             persons = allPersons,
             relationships = allRelationships,

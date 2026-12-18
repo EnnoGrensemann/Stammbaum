@@ -61,4 +61,25 @@ class RelationshipResolverTest {
         ).associateBy { it.person.id }
         assertThat(motherResolved["f"]?.label).isEqualTo("Ex-Partner/in (Geschieden)")
     }
+
+    @Test
+    fun detectsRedundantManualSiblingWhenSharedParentIsAdded() {
+        val manualSibling = RelationshipEntity(
+            id = "ext-sib",
+            fromPersonId = "c",
+            toPersonId = "s",
+            type = RelationshipType.EXTENDED,
+            subType = ExtendedSubType.SIBLING.name
+        )
+        val withoutParents = RelationshipResolver.findRedundantExtendedRelationshipIds(listOf(manualSibling))
+        assertThat(withoutParents).isEmpty()
+
+        val withSharedParent = listOf(
+            manualSibling,
+            RelationshipEntity(fromPersonId = "m", toPersonId = "c", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "m", toPersonId = "s", type = RelationshipType.PARENT_CHILD)
+        )
+        val redundant = RelationshipResolver.findRedundantExtendedRelationshipIds(withSharedParent)
+        assertThat(redundant).containsExactly("ext-sib")
+    }
 }

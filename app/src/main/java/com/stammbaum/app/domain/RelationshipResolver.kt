@@ -259,4 +259,62 @@ object RelationshipResolver {
             }
         }
     }
+
+    /**
+     * Returns IDs of manual EXTENDED relationships (e.g. SIBLING, GRANDPARENT, AUNT_UNCLE, COUSIN)
+     * that can now be derived directly from PARENT_CHILD links and should be replaced by them.
+     */
+    fun findRedundantExtendedRelationshipIds(relationships: List<RelationshipEntity>): List<String> {
+        val parentsOf = mutableMapOf<String, MutableSet<String>>()
+        for (rel in relationships) {
+            if (rel.type == RelationshipType.PARENT_CHILD) {
+                parentsOf.getOrPut(rel.toPersonId) { mutableSetOf() }.add(rel.fromPersonId)
+            }
+        }
+
+        fun areDerivedSiblings(a: String, b: String): Boolean {
+            if (a == b) return false
+            val pa = parentsOf[a] ?: return false
+            val pb = parentsOf[b] ?: return false
+            return pa.any { it in pb }
+        }
+
+        fun isDerivedGrandparent(gp: String, gc: String): Boolean {
+            return parentsOf[gc]?.any { p -> gp in parentsOf[p].orEmpty() } == true
+        }
+
+        fun isDerivedGreatGrandparent(ggp: String, ggc: String): Boolean {
+            return parentsOf[ggc]?.any { p -> isDerivedGrandparent(ggp, p) } == true
+        }
+
+        fun isDerivedAuntUncle(au: String, nn: String): Boolean {
+            return parentsOf[nn]?.any { p -> areDerivedSiblings(p, au) } == true
+        }
+
+        fun isDerivedCousin(a: String, b: String): Boolean {
+            val pa = parentsOf[a] ?: return false
+            val pb = parentsOf[b] ?: return false
+            return pa.any { p1 -> pb.any { p2 -> areDerivedSiblings(p1, p2) } }
+        }
+
+        val redundant = mutableListOf<String>()
+        for (rel in relationships) {
+            if (rel.type != RelationshipType.EXTENDED) continue
+            val a = rel.fromPersonId
+            val b = rel.toPersonId
+            val isRedundant = when (ExtendedSubType.fromName(rel.subType)) {
+                ExtendedSubType.SIBLING -> areDerivedSiblings(a, b)
+                ExtendedSubType.GRANDPARENT -> isDerivedGrandparent(a, b) || isDerivedGrandparent(b, a)
+                ExtendedSubType.GREAT_GRANDPARENT -> isDerivedGreatGrandparent(a, b) || isDerivedGreatGrandparent(b, a)
+                ExtendedSubType.AUNT_UNCLE,
+                ExtendedSubType.NIECE_NEPHEW -> isDerivedAuntUncle(a, b) || isDerivedAuntUncle(b, a)
+                ExtendedSubType.COUSIN -> isDerivedCousin(a, b)
+                ExtendedSubType.CUSTOM -> false
+            }
+            if (isRedundant) {
+                redundant.add(rel.id)
+            }
+        }
+        return redundant
+    }
 }

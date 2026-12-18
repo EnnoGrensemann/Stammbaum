@@ -340,12 +340,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         val state = uiState.value
         if (state.persons.isEmpty()) return
         viewModelScope.launch {
-            val updated = AutoLayoutEngine.layout(
-                persons = state.persons,
-                relationships = state.relationships,
-                forceAll = true
-            )
-            repo.updatePersonPositions(updated)
+            repo.recomputeAndSaveLayout()
             _messages.emit("Stammbaum aufgeräumt")
         }
     }

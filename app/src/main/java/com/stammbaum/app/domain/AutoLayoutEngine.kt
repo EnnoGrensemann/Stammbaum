@@ -217,14 +217,17 @@ object AutoLayoutEngine {
 
             val ordered = clusters.flatten().toMutableList()
             rowOrders[gen] = ordered
-            val desired = ordered.map { p ->
-                val cXs = childrenOf[p.id]?.mapNotNull { computedPositions[it]?.first }
-                if (!cXs.isNullOrEmpty()) cXs.average().toFloat() else computedPositions[p.id]?.first ?: 0f
+            assignClustersCentered(clusters, y, computedPositions) { cluster ->
+                val childCenters = cluster.flatMap { p ->
+                    childrenOf[p.id]?.mapNotNull { cid ->
+                        computedPositions[cid]?.first?.plus(CARD_WIDTH / 2f)
+                    }.orEmpty()
+                }
+                if (childCenters.isNotEmpty()) childCenters.average().toFloat() else null
             }
-            assignRowPositions(ordered, y, partnerMap, computedPositions, desiredCenterShift = desired)
         }
 
-        // Pass 3: Re-align child rows under the optimized parent positions
+        // Pass 3: Re-align child rows centered under their parents
         for ((gen, clusters) in rowClusters) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
             for (i in clusters.indices) {
@@ -248,7 +251,33 @@ object AutoLayoutEngine {
             }
             val ordered = clusters.flatten().toMutableList()
             rowOrders[gen] = ordered
-            assignRowPositions(ordered, y, partnerMap, computedPositions)
+            if (gen > minGen) {
+                assignClustersCentered(clusters, y, computedPositions) { cluster ->
+                    val parentCenters = cluster.flatMap { member ->
+                        parentsOf[member.id]?.mapNotNull { pid ->
+                            computedPositions[pid]?.first?.plus(CARD_WIDTH / 2f)
+                        }.orEmpty()
+                    }
+                    if (parentCenters.isNotEmpty()) parentCenters.average().toFloat() else null
+                }
+            }
+        }
+
+        // Pass 4: Final bottom-up centering of parent clusters directly over their final children
+        for (gen in reversedGens) {
+            val clusters = rowClusters[gen] ?: continue
+            val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
+            val hasAnyChild = clusters.any { c -> c.any { !childrenOf[it.id].isNullOrEmpty() } }
+            if (hasAnyChild) {
+                assignClustersCentered(clusters, y, computedPositions) { cluster ->
+                    val childCenters = cluster.flatMap { p ->
+                        childrenOf[p.id]?.mapNotNull { cid ->
+                            computedPositions[cid]?.first?.plus(CARD_WIDTH / 2f)
+                        }.orEmpty()
+                    }
+                    if (childCenters.isNotEmpty()) childCenters.average().toFloat() else null
+                }
+            }
         }
 
         return persons.map { person ->
@@ -261,6 +290,63 @@ object AutoLayoutEngine {
                     posY = ny,
                     isPinnedPosition = if (forceAll) false else person.isPinnedPosition
                 )
+            }
+        }
+    }
+
+    private fun assignClustersCentered(
+        clusters: List<List<PersonEntity>>,
+        y: Float,
+        computedPositions: MutableMap<String, Pair<Float, Float>>,
+        desiredCenterProvider: (List<PersonEntity>) -> Float?
+    ) {
+        if (clusters.isEmpty()) return
+
+        fun clusterWidth(c: List<PersonEntity>): Float =
+            c.size * CARD_WIDTH + (c.size - 1).coerceAtLeast(0) * PARTNER_GAP
+
+        val widths = clusters.map { clusterWidth(it) }
+        val desiredStarts = clusters.mapIndexed { idx, c ->
+            desiredCenterProvider(c)?.let { center -> center - widths[idx] / 2f }
+        }
+
+        val starts = FloatArray(clusters.size)
+        var cursor = 0f
+        for (i in clusters.indices) {
+            val ideal = desiredStarts[i]
+            val start = if (ideal != null) {
+                if (i == 0) ideal else maxOf(ideal, cursor)
+            } else {
+                if (i == 0) 0f else cursor
+            }
+            starts[i] = start
+            cursor = start + widths[i] + HORIZONTAL_GAP
+        }
+
+        // Balance: if clusters were pushed right, pull back left where free space exists
+        // and center the whole row if no desired centers were given
+        val hasAnyDesired = desiredStarts.any { it != null }
+        if (!hasAnyDesired) {
+            val totalW = starts.last() + widths.last() - starts.first()
+            val shift = -totalW / 2f - starts.first()
+            for (i in starts.indices) starts[i] += shift
+        } else {
+            // Pull back from right to left if a cluster with desiredStart was pushed right
+            // and shifting earlier clusters left (within gap) reduces error
+            for (i in clusters.indices.reversed()) {
+                val ideal = desiredStarts[i] ?: continue
+                if (starts[i] > ideal) {
+                    val minAllowed = if (i == 0) Float.NEGATIVE_INFINITY else starts[i - 1] + widths[i - 1] + HORIZONTAL_GAP
+                    starts[i] = maxOf(ideal, minAllowed)
+                }
+            }
+        }
+
+        clusters.forEachIndexed { cIdx, cluster ->
+            var x = starts[cIdx]
+            cluster.forEachIndexed { mIdx, person ->
+                computedPositions[person.id] = Pair(x, y)
+                x += CARD_WIDTH + if (mIdx < cluster.lastIndex) PARTNER_GAP else 0f
             }
         }
     }

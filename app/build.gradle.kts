@@ -14,8 +14,8 @@ android {
         applicationId = "com.stammbaum.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 11
-        versionName = (project.findProperty("appVersionName") as String?) ?: "1.1.9"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 12
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.1.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
