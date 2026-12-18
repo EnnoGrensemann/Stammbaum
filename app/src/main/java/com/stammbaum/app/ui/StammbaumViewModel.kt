@@ -228,6 +228,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
 
+            repo.recomputeAndSaveLayout()
             _selectedPersonId.value = person.id
         }
     }
@@ -252,6 +253,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 extendedSubType = extendedSubType,
                 customExtendedLabel = customExtendedLabel
             )
+            repo.recomputeAndSaveLayout()
             _messages.emit("Beziehung verknüpft")
         }
     }
@@ -334,6 +336,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 _selectedPersonId.value = null
             }
             repo.deletePerson(person)
+            repo.recomputeAndSaveLayout()
             _messages.emit("${person.fullName} gelöscht")
         }
     }
@@ -341,6 +344,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteRelationship(relationshipId: String) {
         viewModelScope.launch {
             repo.deleteRelationship(relationshipId)
+            repo.recomputeAndSaveLayout()
             _messages.emit("Beziehung entfernt")
         }
     }

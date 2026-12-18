@@ -3,20 +3,20 @@ package com.stammbaum.app.ui.canvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -24,26 +24,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -56,6 +51,7 @@ import com.stammbaum.app.data.model.RelationshipType
 import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.domain.RelationshipResolver
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -74,16 +70,18 @@ fun FamilyTreeCanvas(
     val density = LocalDensity.current
     val cardWidthPx = with(density) { AutoLayoutEngine.CARD_WIDTH.dp.toPx() }
     val cardHeightPx = with(density) { AutoLayoutEngine.CARD_HEIGHT.dp.toPx() }
+    val avatarSizePx = with(density) { AutoLayoutEngine.AVATAR_SIZE.dp.toPx() }
+    val verticalGapPx = with(density) { AutoLayoutEngine.VERTICAL_GAP.dp.toPx() }
 
     val currentScale by rememberUpdatedState(scale)
     val currentPanOffset by rememberUpdatedState(panOffset)
     val currentOnTransformChange by rememberUpdatedState(onTransformChange)
 
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val lineColor = MaterialTheme.colorScheme.outline
+    val partnerColor = MaterialTheme.colorScheme.primary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val errorColor = MaterialTheme.colorScheme.error
-    val gridDotColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val gridDotColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
 
     Box(
         modifier = modifier
@@ -118,7 +116,7 @@ fun FamilyTreeCanvas(
                 )
             }
     ) {
-        // Subtle dot-grid background for spatial orientation
+        // Subtle dot-grid background
         Canvas(modifier = Modifier.fillMaxSize()) {
             val spacing = 44.dp.toPx() * scale
             if (spacing >= 12f) {
@@ -130,7 +128,7 @@ fun FamilyTreeCanvas(
                     while (y < size.height) {
                         drawCircle(
                             color = gridDotColor,
-                            radius = (1.5f * scale).coerceIn(1f, 2.5f),
+                            radius = (1.3f * scale).coerceIn(1f, 2.2f),
                             center = Offset(x, y)
                         )
                         y += spacing
@@ -154,87 +152,133 @@ fun FamilyTreeCanvas(
         ) {
             val personMap = persons.associateBy { it.id }
 
-            fun effectivePosDp(p: PersonEntity): Pair<Float, Float> = Pair(p.posX, p.posY)
-
-            // Connection lines layer
+            // Orthogonal T-junction & bus-line routing (matching reference family tree style)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
                 val fineDash = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+                val strokeWidth = 2.dp.toPx()
+                val partnerStrokeWidth = 2.5.dp.toPx()
 
+                fun centerX(p: PersonEntity) = p.posX * density.density + cardWidthPx / 2f
+                fun topY(p: PersonEntity) = p.posY * density.density
+                fun avatarCenterY(p: PersonEntity) = topY(p) + avatarSizePx / 2f
+                fun avatarLeftX(p: PersonEntity) = centerX(p) - avatarSizePx / 2f
+                fun avatarRightX(p: PersonEntity) = centerX(p) + avatarSizePx / 2f
+
+                // 1. Draw partnership horizontal lines at avatar-center height
+                val partnerPairs = mutableSetOf<Set<String>>()
                 for (rel in relationships) {
+                    if (rel.type != RelationshipType.PARTNERSHIP) continue
                     val from = personMap[rel.fromPersonId] ?: continue
                     val to = personMap[rel.toPersonId] ?: continue
-                    val (fxDp, fyDp) = effectivePosDp(from)
-                    val (txDp, tyDp) = effectivePosDp(to)
+                    partnerPairs.add(setOf(from.id, to.id))
 
-                    val fx = fxDp * density.density
-                    val fy = fyDp * density.density
-                    val tx = txDp * density.density
-                    val ty = tyDp * density.density
+                    val left = if (from.posX <= to.posX) from else to
+                    val right = if (from.posX <= to.posX) to else from
+                    val sub = PartnershipSubType.fromName(rel.subType)
 
-                    when (rel.type) {
-                        RelationshipType.PARTNERSHIP -> {
-                            val sub = PartnershipSubType.fromName(rel.subType)
-                            val y1 = fy + cardHeightPx / 2f
-                            val y2 = ty + cardHeightPx / 2f
-                            val x1 = if (fx <= tx) fx + cardWidthPx else fx
-                            val x2 = if (fx <= tx) tx else tx + cardWidthPx
-                            val midX = (x1 + x2) / 2f
-                            val path = Path().apply {
-                                moveTo(x1, y1)
-                                cubicTo(midX, y1, midX, y2, x2, y2)
-                            }
-                            drawPath(
-                                path = path,
-                                color = if (sub.isFormer) errorColor.copy(alpha = 0.7f) else primaryColor,
-                                style = Stroke(
-                                    width = 3.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    pathEffect = if (sub.isFormer) dashEffect else null
-                                )
-                            )
-                        }
+                    val y1 = avatarCenterY(left)
+                    val y2 = avatarCenterY(right)
+                    val startX = avatarRightX(left)
+                    val endX = avatarLeftX(right)
 
-                        RelationshipType.PARENT_CHILD -> {
-                            val startX = fx + cardWidthPx / 2f
-                            val startY = fy + cardHeightPx
-                            val endX = tx + cardWidthPx / 2f
-                            val endY = ty
-                            val midY = (startY + endY) / 2f
+                    drawLine(
+                        color = if (sub.isFormer) errorColor.copy(alpha = 0.75f) else partnerColor,
+                        start = Offset(startX, y1),
+                        end = Offset(endX, y2),
+                        strokeWidth = partnerStrokeWidth,
+                        cap = StrokeCap.Round,
+                        pathEffect = if (sub.isFormer) dashEffect else null
+                    )
+                }
 
-                            val path = Path().apply {
-                                moveTo(startX, startY)
-                                cubicTo(
-                                    startX, midY,
-                                    endX, midY,
-                                    endX, endY
-                                )
-                            }
-                            drawPath(
-                                path = path,
-                                color = outlineColor,
-                                style = Stroke(
-                                    width = 2.5.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                            )
-                        }
-
-                        RelationshipType.EXTENDED -> {
-                            val startX = fx + cardWidthPx / 2f
-                            val startY = fy + cardHeightPx / 2f
-                            val endX = tx + cardWidthPx / 2f
-                            val endY = ty + cardHeightPx / 2f
-                            drawLine(
-                                color = tertiaryColor.copy(alpha = 0.75f),
-                                start = Offset(startX, startY),
-                                end = Offset(endX, endY),
-                                strokeWidth = 2.dp.toPx(),
-                                pathEffect = fineDash,
-                                cap = StrokeCap.Round
-                            )
-                        }
+                // 2. Group children by their parent-set for clean orthogonal bus lines
+                val childToParents = mutableMapOf<String, MutableList<String>>()
+                for (rel in relationships) {
+                    if (rel.type == RelationshipType.PARENT_CHILD &&
+                        rel.fromPersonId in personMap && rel.toPersonId in personMap
+                    ) {
+                        childToParents.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId)
                     }
+                }
+
+                val familyGroups = mutableMapOf<List<String>, MutableList<PersonEntity>>()
+                for ((childId, parentIds) in childToParents) {
+                    val child = personMap[childId] ?: continue
+                    val key = parentIds.distinct().sorted()
+                    familyGroups.getOrPut(key) { mutableListOf() }.add(child)
+                }
+
+                for ((parentIds, children) in familyGroups) {
+                    val parents = parentIds.mapNotNull { personMap[it] }
+                    if (parents.isEmpty() || children.isEmpty()) continue
+
+                    val (stemX, stemY) = if (parents.size >= 2) {
+                        val p1 = parents[0]
+                        val p2 = parents[1]
+                        val midX = (centerX(p1) + centerX(p2)) / 2f
+                        val sameRow = abs(p1.posY - p2.posY) < 10f
+                        val startY = if (sameRow) avatarCenterY(p1) else maxOf(topY(p1), topY(p2)) + cardHeightPx
+                        Pair(midX, startY)
+                    } else {
+                        val p = parents[0]
+                        Pair(centerX(p), topY(p) + cardHeightPx - 4.dp.toPx())
+                    }
+
+                    val minChildTopY = children.minOf { topY(it) }
+                    val busY = (minChildTopY - verticalGapPx * 0.42f).coerceAtLeast(stemY + 12.dp.toPx())
+
+                    // Vertical stem down from parent/couple midpoint to busY
+                    drawLine(
+                        color = lineColor,
+                        start = Offset(stemX, stemY),
+                        end = Offset(stemX, busY),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Round
+                    )
+
+                    val childXs = children.map { centerX(it) }
+                    val busMinX = minOf(stemX, childXs.min())
+                    val busMaxX = maxOf(stemX, childXs.max())
+
+                    // Horizontal bus line across all children
+                    if (abs(busMaxX - busMinX) > 1f) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(busMinX, busY),
+                            end = Offset(busMaxX, busY),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Vertical drops down to each child's avatar top
+                    for (child in children) {
+                        val cx = centerX(child)
+                        val cy = topY(child)
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(cx, busY),
+                            end = Offset(cx, cy),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+
+                // 3. Extended direct relationships (Tante, Großonkel, etc.)
+                for (rel in relationships) {
+                    if (rel.type != RelationshipType.EXTENDED) continue
+                    val from = personMap[rel.fromPersonId] ?: continue
+                    val to = personMap[rel.toPersonId] ?: continue
+                    drawLine(
+                        color = tertiaryColor.copy(alpha = 0.7f),
+                        start = Offset(centerX(from), avatarCenterY(from)),
+                        end = Offset(centerX(to), avatarCenterY(to)),
+                        strokeWidth = 1.8.dp.toPx(),
+                        pathEffect = fineDash,
+                        cap = StrokeCap.Round
+                    )
                 }
             }
 
@@ -243,11 +287,13 @@ fun FamilyTreeCanvas(
                 if (rel.type != RelationshipType.EXTENDED) continue
                 val from = personMap[rel.fromPersonId] ?: continue
                 val to = personMap[rel.toPersonId] ?: continue
-                val (fxDp, fyDp) = effectivePosDp(from)
-                val (txDp, tyDp) = effectivePosDp(to)
-                val midXDp = (fxDp + txDp) / 2f + AutoLayoutEngine.CARD_WIDTH / 2f - 45f
-                val midYDp = (fyDp + tyDp) / 2f + AutoLayoutEngine.CARD_HEIGHT / 2f - 12f
-                val label = RelationshipResolver.formatExtendedLabel(rel, to.gender, isOtherTheDescribedTarget = true)
+                val midXDp = (from.posX + to.posX) / 2f + AutoLayoutEngine.CARD_WIDTH / 2f - 42f
+                val midYDp = (from.posY + to.posY) / 2f + AutoLayoutEngine.AVATAR_SIZE / 2f - 12f
+                val label = RelationshipResolver.formatExtendedLabel(
+                    rel,
+                    to.gender,
+                    isOtherTheDescribedTarget = true
+                )
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -269,9 +315,8 @@ fun FamilyTreeCanvas(
                 }
             }
 
-            // Person cards
+            // Person nodes (Circular Avatar + Centered Name/Dates below, matching reference image)
             for (person in persons) {
-                val (pxDp, pyDp) = effectivePosDp(person)
                 val isSelected = person.id == selectedPersonId
                 val portraitFile = portraitFileProvider(person.photoPath)
 
@@ -283,8 +328,8 @@ fun FamilyTreeCanvas(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                (pxDp * density.density).roundToInt(),
-                                (pyDp * density.density).roundToInt()
+                                (person.posX * density.density).roundToInt(),
+                                (person.posY * density.density).roundToInt()
                             )
                         }
                         .size(
@@ -305,72 +350,81 @@ private fun PersonNodeCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
     val borderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outlineVariant
+        MaterialTheme.colorScheme.outline
     }
+    val interactionSource = remember { MutableInteractionSource() }
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        tonalElevation = if (isSelected) 6.dp else 2.dp,
-        shadowElevation = if (isSelected) 6.dp else 2.dp,
-        modifier = modifier.border(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = borderColor,
-            shape = RoundedCornerShape(18.dp)
-        )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Top,
+        modifier = modifier
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 4.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .size(AutoLayoutEngine.AVATAR_SIZE.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+                .border(
+                    width = if (isSelected) 3.dp else 2.dp,
+                    color = borderColor,
+                    shape = CircleShape
+                )
         ) {
             PersonAvatar(
                 person = person,
                 portraitFile = portraitFile,
-                sizeDp = 52
+                sizeDp = (AutoLayoutEngine.AVATAR_SIZE - 4f).toInt()
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(
-                verticalArrangement = Arrangement.Center,
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = person.fullName,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (!person.birthName.isNullOrBlank()) {
+            Text(
+                text = "geb. ${person.birthName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = person.fullName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!person.birthName.isNullOrBlank()) {
-                    Text(
-                        text = "geb. ${person.birthName}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (person.displayLifeSpan.isNotEmpty()) {
-                    Text(
-                        text = person.displayLifeSpan,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                }
-            }
+            )
+        }
+
+        if (person.displayLifeSpan.isNotEmpty()) {
+            Text(
+                text = person.displayLifeSpan,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -407,7 +461,7 @@ fun PersonAvatar(
         ) {
             Text(
                 text = initials,
-                style = if (sizeDp >= 64) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                style = if (sizeDp >= 56) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSecondaryContainer
             )

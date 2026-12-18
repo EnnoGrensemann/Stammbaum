@@ -7,11 +7,12 @@ import com.stammbaum.app.data.model.RelationshipType
 import kotlin.math.abs
 
 object AutoLayoutEngine {
-    const val CARD_WIDTH = 220f
-    const val CARD_HEIGHT = 116f
-    const val HORIZONTAL_GAP = 56f
-    const val PARTNER_GAP = 32f
-    const val VERTICAL_GAP = 124f
+    const val CARD_WIDTH = 156f
+    const val CARD_HEIGHT = 132f
+    const val AVATAR_SIZE = 64f
+    const val HORIZONTAL_GAP = 32f
+    const val PARTNER_GAP = 28f
+    const val VERTICAL_GAP = 76f
 
     fun layout(
         persons: List<PersonEntity>,
@@ -22,11 +23,8 @@ object AutoLayoutEngine {
 
         val personIds = persons.map { it.id }.toSet()
         val generation = assignGenerations(persons, relationships)
-
-        // Group persons by generation
         val rows = persons.groupBy { generation[it.id] ?: 0 }.toSortedMap()
 
-        // Build partner adjacency for keeping partners side-by-side
         val partnerMap = mutableMapOf<String, MutableList<String>>()
         for (rel in relationships) {
             if (rel.type == RelationshipType.PARTNERSHIP &&
@@ -37,61 +35,113 @@ object AutoLayoutEngine {
             }
         }
 
-        // Parent -> Children map for rough horizontal ordering
         val parentsOf = mutableMapOf<String, MutableList<String>>()
+        val childrenOf = mutableMapOf<String, MutableList<String>>()
         for (rel in relationships) {
             if (rel.type == RelationshipType.PARENT_CHILD &&
                 rel.fromPersonId in personIds && rel.toPersonId in personIds
             ) {
                 parentsOf.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId)
+                childrenOf.getOrPut(rel.fromPersonId) { mutableListOf() }.add(rel.toPersonId)
             }
         }
 
         val minGen = rows.keys.firstOrNull() ?: 0
         val computedPositions = mutableMapOf<String, Pair<Float, Float>>()
 
+        // Pass 1: Top-down ordering with partner clustering + parent barycenter
+        val rowOrders = mutableMapOf<Int, MutableList<PersonEntity>>()
+
         for ((gen, rowPersons) in rows) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
 
-            // Order persons in row: cluster partners together, sorted by parent X if available
-            val ordered = mutableListOf<PersonEntity>()
+            // Build partner clusters in this row
+            val clusters = mutableListOf<List<PersonEntity>>()
             val visited = mutableSetOf<String>()
+            val rowSet = rowPersons.map { it.id }.toSet()
 
-            val sortedCandidates = rowPersons.sortedBy { person ->
-                val parentXs = parentsOf[person.id]?.mapNotNull { computedPositions[it]?.first }
-                if (!parentXs.isNullOrEmpty()) parentXs.average().toFloat() else person.createdAt.toFloat()
+            // Initial candidate order by parent barycenter (or createdAt)
+            val candidates = rowPersons.sortedBy { person ->
+                val pXs = parentsOf[person.id]?.mapNotNull { computedPositions[it]?.first }
+                if (!pXs.isNullOrEmpty()) pXs.average().toFloat() else person.createdAt.toFloat()
             }
 
-            for (p in sortedCandidates) {
+            for (p in candidates) {
                 if (!visited.add(p.id)) continue
-                ordered.add(p)
-                val partners = partnerMap[p.id].orEmpty()
-                for (partnerId in partners) {
-                    val partner = rowPersons.firstOrNull { it.id == partnerId }
-                    if (partner != null && visited.add(partner.id)) {
-                        ordered.add(partner)
+                val cluster = mutableListOf(p)
+                for (partnerId in partnerMap[p.id].orEmpty()) {
+                    if (partnerId in rowSet && visited.add(partnerId)) {
+                        val partner = rowPersons.first { it.id == partnerId }
+                        cluster.add(partner)
+                    }
+                }
+                // Orient cluster left-to-right based on parent X so partner lines don't cross parent->child lines
+                val oriented = if (cluster.size == 2) {
+                    val x0 = parentsOf[cluster[0].id]?.mapNotNull { computedPositions[it]?.first }?.average()
+                    val x1 = parentsOf[cluster[1].id]?.mapNotNull { computedPositions[it]?.first }?.average()
+                    when {
+                        x0 != null && x1 != null && x0 > x1 -> listOf(cluster[1], cluster[0])
+                        x0 == null && x1 != null -> listOf(cluster[1], cluster[0])
+                        else -> cluster
+                    }
+                } else {
+                    cluster
+                }
+                clusters.add(oriented)
+            }
+
+            // Sort clusters by average parent X (if any), keeping connected clusters near each other
+            val sortedClusters = clusters.sortedBy { cluster ->
+                val allParentXs = cluster.flatMap { member ->
+                    parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
+                }
+                if (allParentXs.isNotEmpty()) allParentXs.average().toFloat()
+                else cluster.minOf { it.createdAt.toFloat() }
+            }.toMutableList()
+
+            // Adjacent swap pass to minimize crossings with the row above
+            if (sortedClusters.size > 1) {
+                var improved = true
+                var passes = 0
+                while (improved && passes < 8) {
+                    improved = false
+                    passes++
+                    for (i in 0 until sortedClusters.size - 1) {
+                        val flatBefore = sortedClusters.flatten()
+                        val crossBefore = countRowCrossings(flatBefore, parentsOf, computedPositions)
+                        val tmp = sortedClusters[i]
+                        sortedClusters[i] = sortedClusters[i + 1]
+                        sortedClusters[i + 1] = tmp
+                        val flatAfter = sortedClusters.flatten()
+                        val crossAfter = countRowCrossings(flatAfter, parentsOf, computedPositions)
+                        if (crossAfter < crossBefore) {
+                            improved = true
+                        } else {
+                            // Revert
+                            sortedClusters[i + 1] = sortedClusters[i]
+                            sortedClusters[i] = tmp
+                        }
                     }
                 }
             }
 
-            // Assign X coordinates centered around 0
-            val xs = mutableListOf<Float>()
-            var currentX = 0f
-            for (i in ordered.indices) {
-                if (i > 0) {
-                    val prev = ordered[i - 1]
-                    val curr = ordered[i]
-                    val arePartners = curr.id in partnerMap[prev.id].orEmpty()
-                    currentX += CARD_WIDTH + if (arePartners) PARTNER_GAP else HORIZONTAL_GAP
-                }
-                xs.add(currentX)
-            }
-            val totalWidth = (xs.lastOrNull() ?: 0f) + CARD_WIDTH
-            val offsetX = -totalWidth / 2f
+            val ordered = sortedClusters.flatten().toMutableList()
+            rowOrders[gen] = ordered
+            assignRowPositions(ordered, y, partnerMap, computedPositions)
+        }
 
-            ordered.forEachIndexed { idx, person ->
-                computedPositions[person.id] = Pair(xs[idx] + offsetX, y)
+        // Pass 2: Bottom-up centering of parent couples over their children (without introducing overlaps)
+        val reversedGens = rows.keys.sortedDescending()
+        for (gen in reversedGens) {
+            val ordered = rowOrders[gen] ?: continue
+            val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
+            // Compute desired X from children if person has children
+            val desired = ordered.map { p ->
+                val cXs = childrenOf[p.id]?.mapNotNull { computedPositions[it]?.first }
+                if (!cXs.isNullOrEmpty()) cXs.average().toFloat() else computedPositions[p.id]?.first ?: 0f
             }
+            // Shift entire row only if needed or keep clean non-overlapping spacing
+            assignRowPositions(ordered, y, partnerMap, computedPositions, desiredCenterShift = desired)
         }
 
         return persons.map { person ->
@@ -108,13 +158,68 @@ object AutoLayoutEngine {
         }
     }
 
-    /**
-     * Finds a non-overlapping position near an anchor person (or origin) when quickly adding
-     * a new person without disrupting existing pinned nodes.
-     */
+    private fun assignRowPositions(
+        ordered: List<PersonEntity>,
+        y: Float,
+        partnerMap: Map<String, List<String>>,
+        computedPositions: MutableMap<String, Pair<Float, Float>>,
+        desiredCenterShift: List<Float>? = null
+    ) {
+        if (ordered.isEmpty()) return
+        val xs = mutableListOf<Float>()
+        var currentX = 0f
+        for (i in ordered.indices) {
+            if (i > 0) {
+                val prev = ordered[i - 1]
+                val curr = ordered[i]
+                val arePartners = curr.id in partnerMap[prev.id].orEmpty()
+                currentX += CARD_WIDTH + if (arePartners) PARTNER_GAP else HORIZONTAL_GAP
+            }
+            xs.add(currentX)
+        }
+        val totalWidth = (xs.lastOrNull() ?: 0f) + CARD_WIDTH
+        val baseOffsetX = if (desiredCenterShift != null && desiredCenterShift.size == ordered.size) {
+            val avgDesired = desiredCenterShift.average().toFloat()
+            val avgCurrent = xs.average().toFloat()
+            avgDesired - avgCurrent
+        } else {
+            -totalWidth / 2f
+        }
+        ordered.forEachIndexed { idx, person ->
+            computedPositions[person.id] = Pair(xs[idx] + baseOffsetX, y)
+        }
+    }
+
+    private fun countRowCrossings(
+        row: List<PersonEntity>,
+        parentsOf: Map<String, List<String>>,
+        computedPositions: Map<String, Pair<Float, Float>>
+    ): Int {
+        val indexInRow = row.mapIndexed { idx, p -> p.id to idx }.toMap()
+        val edges = mutableListOf<Pair<Float, Int>>()
+        for (p in row) {
+            val idx = indexInRow[p.id] ?: continue
+            val parentXs = parentsOf[p.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
+            if (parentXs.isNotEmpty()) {
+                edges.add(parentXs.average().toFloat() to idx)
+            }
+        }
+        var crossings = 0
+        for (i in edges.indices) {
+            for (j in i + 1 until edges.size) {
+                val (px1, cx1) = edges[i]
+                val (px2, cx2) = edges[j]
+                if ((px1 < px2 && cx1 > cx2) || (px1 > px2 && cx1 < cx2)) {
+                    crossings++
+                }
+            }
+        }
+        return crossings
+    }
+
     fun suggestPositionNear(
         anchor: PersonEntity?,
-        relativeDirection: Int, // -1 = above (parent), 0 = beside (partner/sibling), +1 = below (child)
+        relativeDirection: Int,
         existingPersons: List<PersonEntity>
     ): Pair<Float, Float> {
         if (anchor == null) {
@@ -132,7 +237,6 @@ object AutoLayoutEngine {
         }
         val candidateY = anchor.posY + relativeDirection * (CARD_HEIGHT + VERTICAL_GAP)
 
-        // Nudge horizontally if overlapping an existing card
         var attempts = 0
         while (attempts < 25 && existingPersons.any {
                 abs(it.posX - candidateX) < CARD_WIDTH + 16f &&

@@ -40,6 +40,18 @@ class StammbaumRepository(
         dao.deleteRelationshipById(relationshipId)
     }
 
+    suspend fun recomputeAndSaveLayout() = withContext(Dispatchers.IO) {
+        val allPersons = dao.getAllPersonsOnce()
+        if (allPersons.isEmpty()) return@withContext
+        val allRelationships = dao.getAllRelationshipsOnce()
+        val updated = com.stammbaum.app.domain.AutoLayoutEngine.layout(
+            persons = allPersons,
+            relationships = allRelationships,
+            forceAll = true
+        )
+        dao.updatePersons(updated)
+    }
+
     suspend fun savePortraitFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
         imageStorage.saveImageFromUri(uri)
     }
