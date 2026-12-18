@@ -56,6 +56,14 @@ class StammbaumRepository(
         imageStorage.saveImageFromUri(uri)
     }
 
+    suspend fun savePortraitBitmap(bitmap: android.graphics.Bitmap): String? = withContext(Dispatchers.IO) {
+        imageStorage.saveBitmapAsPortrait(bitmap)
+    }
+
+    suspend fun loadOrientedBitmapFromUri(uri: Uri): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
+        imageStorage.loadOrientedBitmapFromUri(uri)
+    }
+
     suspend fun exportZip(outputStream: OutputStream) = withContext(Dispatchers.IO) {
         val allPersons = dao.getAllPersonsOnce()
         val allRelationships = dao.getAllRelationshipsOnce()

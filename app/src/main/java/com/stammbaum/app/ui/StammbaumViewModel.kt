@@ -50,6 +50,7 @@ enum class QuickRelationKind(val titleDe: String) {
     CHILD("Kind hinzufügen"),
     PARTNER("Partner/in hinzufügen"),
     EX_PARTNER("Ex-Partner/in hinzufügen"),
+    SIBLING("Bruder / Schwester hinzufügen"),
     EXTENDED("Weitere Beziehung hinzufügen")
 }
 
@@ -140,6 +141,9 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         return RelationshipResolver.resolveForPerson(personId, state.persons, state.relationships)
     }
 
+    suspend fun loadOrientedBitmapFromUri(uri: Uri): android.graphics.Bitmap? =
+        repo.loadOrientedBitmapFromUri(uri)
+
     fun savePersonAndOptionalRelation(
         existingPerson: PersonEntity?,
         firstName: String,
@@ -150,6 +154,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         deathDate: FlexibleDate?,
         notes: String?,
         pickedPhotoUri: Uri?,
+        croppedBitmap: android.graphics.Bitmap?,
         removeExistingPhoto: Boolean,
         relationContext: QuickRelationContext?,
         partnershipSubType: PartnershipSubType = PartnershipSubType.MARRIED,
@@ -160,6 +165,13 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val currentPersons = uiState.value.persons
             val finalPhotoPath = when {
+                croppedBitmap != null -> {
+                    val saved = repo.savePortraitBitmap(croppedBitmap)
+                    if (saved != null && existingPerson?.photoPath != null) {
+                        repo.imageStorage.deletePortrait(existingPerson.photoPath)
+                    }
+                    saved ?: existingPerson?.photoPath
+                }
                 pickedPhotoUri != null -> {
                     val saved = repo.savePortraitFromUri(pickedPhotoUri)
                     if (saved != null && existingPerson?.photoPath != null) {
@@ -181,7 +193,9 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 val direction = when (relationContext?.kind) {
                     QuickRelationKind.PARENT -> -1
                     QuickRelationKind.CHILD -> +1
-                    QuickRelationKind.PARTNER, QuickRelationKind.EX_PARTNER -> 0
+                    QuickRelationKind.PARTNER,
+                    QuickRelationKind.EX_PARTNER,
+                    QuickRelationKind.SIBLING -> 0
                     QuickRelationKind.EXTENDED -> when (extendedSubType) {
                         ExtendedSubType.AUNT_UNCLE,
                         ExtendedSubType.GREAT_AUNT_UNCLE,
@@ -291,6 +305,12 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
                 toPersonId = otherId,
                 type = RelationshipType.PARTNERSHIP,
                 subType = if (partnershipSubType.isFormer) partnershipSubType.name else PartnershipSubType.DIVORCED.name
+            )
+            QuickRelationKind.SIBLING -> RelationshipEntity(
+                fromPersonId = anchorId,
+                toPersonId = otherId,
+                type = RelationshipType.EXTENDED,
+                subType = ExtendedSubType.SIBLING.name
             )
             QuickRelationKind.EXTENDED -> RelationshipEntity(
                 fromPersonId = anchorId,

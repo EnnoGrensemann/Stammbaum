@@ -51,10 +51,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.7
-          name: Stammbaum v1.1.7
+          tag_name: v1.1.8
+          name: Stammbaum v1.1.8
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.7).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.8).
+            - Neu: Interaktiver runder Bildausschnitt-Dialog (Verschieben & Zoomen) + Fix für gedrehte Bilder (EXIF-Orientierung)
+            - Neu: Name in einem Feld eingeben mit automatischer Vor-/Nachname- & Geburtsname-Erkennung (oder umschaltbar auf getrennte Felder)
+            - Neu: Direkter Beziehungsstatus „+ Bruder / Schwester“
             - Fix: Beim Bearbeiten einer Person (z. B. Bild hinzufügen) bleiben jetzt alle Beziehungen erhalten (Upsert statt Replace)
             - Neu: Intelligente Verbindungsvorschläge ganz oben beim Verknüpfen bestehender Personen (z. B. Partner der Eltern, Kinder des Partners, gemeinsame Eltern)
             - Fix: Gemeinsame Eltern ohne eingetragene Partnerschaft werden jetzt ebenfalls sauber nebeneinander platziert und dezent verbunden

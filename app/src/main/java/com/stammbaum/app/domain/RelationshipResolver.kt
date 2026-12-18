@@ -180,6 +180,11 @@ object RelationshipResolver {
         val sub = ExtendedSubType.fromName(rel.subType)
         return if (isOtherTheDescribedTarget) {
             when (sub) {
+                ExtendedSubType.SIBLING -> when (otherGender) {
+                    Gender.FEMALE -> "Schwester"
+                    Gender.MALE -> "Bruder"
+                    else -> "Geschwisterkind"
+                }
                 ExtendedSubType.AUNT_UNCLE -> when (otherGender) {
                     Gender.FEMALE -> "Tante"
                     Gender.MALE -> "Onkel"
@@ -215,6 +220,11 @@ object RelationshipResolver {
         } else {
             // Inverse perspective when viewing from the target
             when (sub) {
+                ExtendedSubType.SIBLING -> when (otherGender) {
+                    Gender.FEMALE -> "Schwester"
+                    Gender.MALE -> "Bruder"
+                    else -> "Geschwisterkind"
+                }
                 ExtendedSubType.AUNT_UNCLE -> when (otherGender) {
                     Gender.FEMALE -> "Nichte"
                     Gender.MALE -> "Neffe"

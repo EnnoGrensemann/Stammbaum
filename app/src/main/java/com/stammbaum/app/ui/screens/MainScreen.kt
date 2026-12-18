@@ -556,12 +556,13 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             existingPerson = editingPerson,
             existingPortraitFile = viewModel.getPortraitFile(editingPerson?.photoPath),
             relationContext = quickRelationContext,
+            loadBitmapForCrop = { uri -> viewModel.loadOrientedBitmapFromUri(uri) },
             onDismiss = {
                 showEditor = false
                 editingPerson = null
                 quickRelationContext = null
             },
-            onSave = { first, last, birthName, gender, birthDate, deathDate, notes, uri, removePhoto, partSub, pcSub, extSub, customLabel ->
+            onSave = { first, last, birthName, gender, birthDate, deathDate, notes, uri, croppedBmp, removePhoto, partSub, pcSub, extSub, customLabel ->
                 viewModel.savePersonAndOptionalRelation(
                     existingPerson = editingPerson,
                     firstName = first,
@@ -572,6 +573,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                     deathDate = deathDate,
                     notes = notes,
                     pickedPhotoUri = uri,
+                    croppedBitmap = croppedBmp,
                     removeExistingPhoto = removePhoto,
                     relationContext = quickRelationContext,
                     partnershipSubType = partSub,

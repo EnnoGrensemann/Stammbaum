@@ -151,6 +151,7 @@ fun PersonDetailSheet(
                 QuickChip("+ Kind") { pendingActionKind = QuickRelationKind.CHILD }
                 QuickChip("+ Partner/in") { pendingActionKind = QuickRelationKind.PARTNER }
                 QuickChip("+ Ex-Partner/in") { pendingActionKind = QuickRelationKind.EX_PARTNER }
+                QuickChip("+ Bruder / Schwester") { pendingActionKind = QuickRelationKind.SIBLING }
                 QuickChip("+ Weitere (Tante/Onkel…)") { pendingActionKind = QuickRelationKind.EXTENDED }
             }
 

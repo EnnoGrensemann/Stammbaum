@@ -1,9 +1,11 @@
 package com.stammbaum.app.ui.sheets
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,10 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -56,8 +60,10 @@ import com.stammbaum.app.data.model.FlexibleDate
 import com.stammbaum.app.data.model.Gender
 import com.stammbaum.app.data.model.ParentChildSubType
 import com.stammbaum.app.data.model.PartnershipSubType
+import com.stammbaum.app.domain.NameParser
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.QuickRelationKind
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
 
@@ -67,6 +73,7 @@ fun PersonEditorSheet(
     existingPerson: PersonEntity?,
     existingPortraitFile: File?,
     relationContext: QuickRelationContext?,
+    loadBitmapForCrop: suspend (Uri) -> Bitmap?,
     onDismiss: () -> Unit,
     onSave: (
         firstName: String,
@@ -77,6 +84,7 @@ fun PersonEditorSheet(
         deathDate: FlexibleDate?,
         notes: String?,
         pickedPhotoUri: Uri?,
+        croppedBitmap: Bitmap?,
         removeExistingPhoto: Boolean,
         partnershipSubType: PartnershipSubType,
         parentChildSubType: ParentChildSubType,
@@ -85,7 +93,23 @@ fun PersonEditorSheet(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var useSingleNameField by remember { mutableStateOf(existingPerson == null) }
+    var singleNameText by remember {
+        mutableStateOf(
+            if (existingPerson != null) {
+                NameParser.formatSingleField(
+                    existingPerson.firstName,
+                    existingPerson.lastName,
+                    existingPerson.birthName
+                )
+            } else {
+                ""
+            }
+        )
+    }
 
     var firstName by remember { mutableStateOf(existingPerson?.firstName ?: "") }
     var lastName by remember { mutableStateOf(existingPerson?.lastName ?: "") }
@@ -111,6 +135,8 @@ fun PersonEditorSheet(
     var notes by remember { mutableStateOf(existingPerson?.notes ?: "") }
 
     var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var croppedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var cropCandidateBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var removeExistingPhoto by remember { mutableStateOf(false) }
 
     var partnershipSubType by remember {
@@ -126,25 +152,37 @@ fun PersonEditorSheet(
     var extendedSubType by remember { mutableStateOf(ExtendedSubType.AUNT_UNCLE) }
     var customExtendedLabel by remember { mutableStateOf("") }
 
-    // Photo pickers
+    fun openCropForUri(uri: Uri) {
+        scope.launch {
+            val bmp = loadBitmapForCrop(uri)
+            if (bmp != null) {
+                cropCandidateBitmap = bmp
+            } else {
+                pickedPhotoUri = uri
+                croppedBitmap = null
+                removeExistingPhoto = false
+            }
+        }
+    }
+
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            pickedPhotoUri = uri
-            removeExistingPhoto = false
-        }
+        if (uri != null) openCropForUri(uri)
     }
 
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success && pendingCameraUri != null) {
-            pickedPhotoUri = pendingCameraUri
-            removeExistingPhoto = false
-        }
+        val uri = pendingCameraUri
+        if (success && uri != null) openCropForUri(uri)
     }
+
+    val parsedSingle = remember(singleNameText) { NameParser.parseFullName(singleNameText) }
+    val effectiveFirst = if (useSingleNameField) parsedSingle.firstName else firstName
+    val effectiveLast = if (useSingleNameField) parsedSingle.lastName else lastName
+    val effectiveBirthName = if (useSingleNameField) parsedSingle.birthName else birthName
 
     val title = when {
         existingPerson != null -> "Person bearbeiten"
@@ -169,37 +207,61 @@ fun PersonEditorSheet(
             // Photo row
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val previewModel: Any? = when {
-                    pickedPhotoUri != null -> pickedPhotoUri
-                    !removeExistingPhoto && existingPortraitFile != null -> existingPortraitFile
-                    else -> null
-                }
+                val activeCropped = croppedBitmap
+                val hasPreview = activeCropped != null ||
+                    pickedPhotoUri != null ||
+                    (!removeExistingPhoto && existingPortraitFile != null)
 
-                if (previewModel != null) {
-                    AsyncImage(
-                        model = previewModel,
-                        contentDescription = "Profilbild",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                } else {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                    ) {
-                        Text(
-                            text = firstName.firstOrNull()?.uppercase() ?: "+",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                when {
+                    activeCropped != null -> {
+                        Image(
+                            bitmap = activeCropped.asImageBitmap(),
+                            contentDescription = "Profilbild",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         )
+                    }
+                    pickedPhotoUri != null -> {
+                        AsyncImage(
+                            model = pickedPhotoUri,
+                            contentDescription = "Profilbild",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    }
+                    !removeExistingPhoto && existingPortraitFile != null -> {
+                        AsyncImage(
+                            model = existingPortraitFile,
+                            contentDescription = "Profilbild",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    }
+                    else -> {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                        ) {
+                            Text(
+                                text = effectiveFirst.firstOrNull()?.uppercase() ?: "+",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
                     }
                 }
 
@@ -233,9 +295,10 @@ fun PersonEditorSheet(
                     Text("Kamera")
                 }
 
-                if (previewModel != null) {
+                if (hasPreview) {
                     IconButton(onClick = {
                         pickedPhotoUri = null
+                        croppedBitmap = null
                         removeExistingPhoto = true
                     }) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Bild entfernen")
@@ -243,7 +306,6 @@ fun PersonEditorSheet(
                 }
             }
 
-            // Relationship subtype selector when adding via QuickRelationContext
             if (relationContext != null && existingPerson == null) {
                 RelationSubTypePicker(
                     kind = relationContext.kind,
@@ -258,37 +320,92 @@ fun PersonEditorSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = firstName,
-                onValueChange = { firstName = it },
-                label = { Text("Vorname(n) *") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
+            // Name mode toggle: Single Field vs Separate Fields
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = lastName,
-                    onValueChange = { lastName = it },
-                    label = { Text("Nachname") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+                FilterChip(
+                    selected = useSingleNameField,
+                    onClick = {
+                        if (!useSingleNameField) {
+                            singleNameText = NameParser.formatSingleField(firstName, lastName, birthName)
+                            useSingleNameField = true
+                        }
+                    },
+                    label = { Text("Name in einem Feld") }
                 )
-                OutlinedTextField(
-                    value = birthName,
-                    onValueChange = { birthName = it },
-                    label = { Text("Geburtsname") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+                FilterChip(
+                    selected = !useSingleNameField,
+                    onClick = {
+                        if (useSingleNameField) {
+                            val parsed = NameParser.parseFullName(singleNameText)
+                            firstName = parsed.firstName
+                            lastName = parsed.lastName
+                            birthName = parsed.birthName ?: ""
+                            useSingleNameField = false
+                        }
+                    },
+                    label = { Text("Getrennte Felder") }
                 )
+            }
+
+            if (useSingleNameField) {
+                OutlinedTextField(
+                    value = singleNameText,
+                    onValueChange = { singleNameText = it },
+                    label = { Text("Vor- und Nachname *") },
+                    placeholder = { Text("z. B. Anna Müller geb. Schmidt") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (singleNameText.isNotBlank()) {
+                    val previewParts = buildList {
+                        if (parsedSingle.firstName.isNotEmpty()) add("Vorname: ${parsedSingle.firstName}")
+                        if (parsedSingle.lastName.isNotEmpty()) add("Nachname: ${parsedSingle.lastName}")
+                        if (!parsedSingle.birthName.isNullOrBlank()) add("Geburtsname: ${parsedSingle.birthName}")
+                    }
+                    if (previewParts.isNotEmpty()) {
+                        Text(
+                            text = previewParts.joinToString("  ·  "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = firstName,
+                    onValueChange = { firstName = it },
+                    label = { Text("Vorname(n) *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = lastName,
+                        onValueChange = { lastName = it },
+                        label = { Text("Nachname") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = birthName,
+                        onValueChange = { birthName = it },
+                        label = { Text("Geburtsname") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             // Gender
             Text(
-                text = "Geschlecht (für Mutter/Vater/Tante-Labels)",
+                text = "Geschlecht (für Mutter/Vater/Bruder/Schwester)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -370,17 +487,18 @@ fun PersonEditorSheet(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    enabled = firstName.isNotBlank() || lastName.isNotBlank(),
+                    enabled = effectiveFirst.isNotBlank() || effectiveLast.isNotBlank(),
                     onClick = {
                         onSave(
-                            firstName,
-                            lastName,
-                            birthName,
+                            effectiveFirst,
+                            effectiveLast,
+                            effectiveBirthName,
                             gender,
                             FlexibleDate.parse(birthText, forceApproximate = birthApprox),
                             FlexibleDate.parse(deathText, forceApproximate = deathApprox),
                             notes,
                             pickedPhotoUri,
+                            croppedBitmap,
                             removeExistingPhoto,
                             partnershipSubType,
                             parentChildSubType,
@@ -393,6 +511,20 @@ fun PersonEditorSheet(
                 }
             }
         }
+    }
+
+    val cropSrc = cropCandidateBitmap
+    if (cropSrc != null) {
+        ImageCropDialog(
+            sourceBitmap = cropSrc,
+            onDismiss = { cropCandidateBitmap = null },
+            onConfirmCrop = { cropped ->
+                croppedBitmap = cropped
+                pickedPhotoUri = null
+                removeExistingPhoto = false
+                cropCandidateBitmap = null
+            }
+        )
     }
 }
 
@@ -409,6 +541,8 @@ fun RelationSubTypePicker(
     customExtendedLabel: String,
     onCustomExtendedChange: (String) -> Unit
 ) {
+    if (kind == QuickRelationKind.SIBLING) return
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = "Art der Beziehung",
@@ -447,15 +581,18 @@ fun RelationSubTypePicker(
                     }
                 }
             }
+            QuickRelationKind.SIBLING -> Unit
             QuickRelationKind.EXTENDED -> {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExtendedSubType.entries.forEach { sub ->
-                        FilterChip(
-                            selected = extendedSubType == sub,
-                            onClick = { onExtendedChange(sub) },
-                            label = { Text(sub.labelDe) }
-                        )
-                    }
+                    ExtendedSubType.entries
+                        .filter { it != ExtendedSubType.SIBLING }
+                        .forEach { sub ->
+                            FilterChip(
+                                selected = extendedSubType == sub,
+                                onClick = { onExtendedChange(sub) },
+                                label = { Text(sub.labelDe) }
+                            )
+                        }
                 }
                 if (extendedSubType == ExtendedSubType.CUSTOM) {
                     OutlinedTextField(

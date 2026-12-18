@@ -131,6 +131,7 @@ enum class PartnershipSubType(val labelDe: String, val isFormer: Boolean) {
 }
 
 enum class ExtendedSubType(val labelDe: String) {
+    SIBLING("Bruder / Schwester"),
     AUNT_UNCLE("Tante / Onkel"),
     GREAT_AUNT_UNCLE("Großtante / Großonkel"),
     COUSIN("Cousine / Cousin"),

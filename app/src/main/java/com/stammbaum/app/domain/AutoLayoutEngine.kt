@@ -286,7 +286,9 @@ object AutoLayoutEngine {
                         ExtendedSubType.GRANDPARENT -> -2
                         ExtendedSubType.GREAT_GRANDPARENT -> -3
                         ExtendedSubType.NIECE_NEPHEW -> +1
-                        ExtendedSubType.COUSIN, ExtendedSubType.CUSTOM -> 0
+                        ExtendedSubType.SIBLING,
+                        ExtendedSubType.COUSIN,
+                        ExtendedSubType.CUSTOM -> 0
                     }
                     adj.getOrPut(rel.fromPersonId) { mutableListOf() }.add(rel.toPersonId to delta)
                     adj.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId to -delta)

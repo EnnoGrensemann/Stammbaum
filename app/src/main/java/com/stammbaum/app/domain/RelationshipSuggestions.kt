@@ -142,6 +142,32 @@ object RelationshipSuggestions {
                 }
             }
 
+            QuickRelationKind.SIBLING -> {
+                // 1. Children of anchor's parents
+                for (parentId in existingParents) {
+                    val parentName = personMap[parentId]?.firstName ?: "Elternteil"
+                    for (rel in relationships) {
+                        if (rel.type == RelationshipType.PARENT_CHILD && rel.fromPersonId == parentId) {
+                            val sibId = rel.toPersonId
+                            if (sibId != anchor.id) {
+                                addSuggestion(sibId, "Kind von $parentName", 100)
+                            }
+                        }
+                    }
+                }
+                // 2. Shared surname/birth name
+                for (p in allPersons) {
+                    if (p.id == anchor.id ||
+                        p.id in existingParents ||
+                        p.id in existingChildren ||
+                        p.id in existingPartners
+                    ) continue
+                    if (sharesSurname(anchor, p)) {
+                        addSuggestion(p.id, "Gleicher Nachname", 60)
+                    }
+                }
+            }
+
             QuickRelationKind.EXTENDED -> {
                 // Suggest people sharing surname who are not yet directly linked
                 val directlyLinked = existingParents + existingChildren + existingPartners
