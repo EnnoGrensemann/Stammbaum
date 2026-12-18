@@ -219,5 +219,12 @@ class AutoLayoutEngineTest {
         val amkeX = laidOut.getValue("amke").posX
         val christianJrX = laidOut.getValue("christianJr").posX
         assertThat(christianJrX).isGreaterThan(amkeX)
+
+        // 3. Tomke must be centered between Claudia and Folker (not shifted left of Claudia)
+        val claudiaX = laidOut.getValue("claudia").posX
+        val folkerX = laidOut.getValue("folker").posX
+        val tomkeX = laidOut.getValue("tomke").posX
+        assertThat(tomkeX).isAtLeast(minOf(claudiaX, folkerX) - 10f)
+        assertThat(tomkeX).isAtMost(maxOf(claudiaX, folkerX) + 10f)
     }
 }

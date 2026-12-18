@@ -51,10 +51,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.13
-          name: Stammbaum v1.1.13
+          tag_name: v1.1.14
+          name: Stammbaum v1.1.14
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.13).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.14).
+            - Fix: Abschließende Kinder-Zentrierung nach der Eltern-Ausrichtung, sodass Kinder (z. B. Tomke unter Claudia & Folker) exakt mittig unter ihren Eltern stehen
             - Fix: Eltern (z. B. Christian & Elfriede, Weekeline) und Kinder (z. B. Christian & Angela) bleiben sauber über/unter ihren eigenen Zweigen zentriert ohne Kreuzungen
             - Verbessert: Dezente Zweigfarben + Kreuzungs-Halos an senkrechten Linien sowie breitere Karten für bessere Lesbarkeit
             - Verbessert: Zoom-Grenzen auf der Stammbaum-Karte (0.05x bis 10x) und beim Bildausschnitt (bis 20x mit höherer Quellauflösung) deutlich erweitert
