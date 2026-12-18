@@ -43,11 +43,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.1
-          name: Stammbaum v1.1.1
+          tag_name: v1.1.2
+          name: Stammbaum v1.1.2
           body: |
-            Installierbare Android-APK für die **Stammbaum** App (v1.1.1).
-            - Fix: Karten auf dem Stammbaum können nicht mehr versehentlich einzeln verschoben werden (Wischen bewegt immer die gesamte Karte, Verbindungen bleiben intakt)
+            Installierbare Android-APK für die **Stammbaum** App (v1.1.2).
+            - Fix: ZIP-Export, ZIP-Import & GEDCOM-Export (Streams wurden vor dem Schreiben geschlossen)
+            - Fix: Update-Prüfung unterstützt jetzt private GitHub-Repositories (optionaler Update-Token im Menü) und meldet HTTP-404-Fehler klar
+            - Fix: Karten auf dem Stammbaum können nicht mehr einzeln verschoben werden
             - App-interne Update-Funktion (prüft GitHub Releases, lädt neue APK & startet Installer)
             - Zoom- & wischbare Mindmap-Canvas
             - Schnelle Personen- & Beziehungsverknüpfung

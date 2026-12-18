@@ -20,6 +20,7 @@ import com.stammbaum.app.data.update.AppUpdateManager
 import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.domain.RelationshipResolver
 import com.stammbaum.app.domain.ResolvedRelation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,11 +28,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.util.UUID
 
 sealed interface UpdateUiState {
@@ -63,7 +64,8 @@ data class StammbaumUiState(
     val selectedPersonId: String? = null,
     val searchQuery: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true
+    val dynamicColor: Boolean = true,
+    val githubToken: String = ""
 ) {
     val selectedPerson: PersonEntity?
         get() = persons.firstOrNull { it.id == selectedPersonId }
@@ -104,7 +106,8 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedPersonId,
         _searchQuery,
         prefs.themeMode,
-        prefs.dynamicColor
+        prefs.dynamicColor,
+        prefs.githubToken
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         StammbaumUiState(
@@ -113,7 +116,8 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             selectedPersonId = values[2] as String?,
             searchQuery = values[3] as String,
             themeMode = values[4] as ThemeMode,
-            dynamicColor = values[5] as Boolean
+            dynamicColor = values[5] as Boolean,
+            githubToken = values[6] as String
         )
     }.stateIn(
         scope = viewModelScope,
@@ -349,10 +353,21 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefs.setDynamicColor(enabled) }
     }
 
-    fun exportZip(outputStream: OutputStream) {
+    fun setGithubToken(token: String) {
+        viewModelScope.launch {
+            prefs.setGithubToken(token)
+            _messages.emit("Update-Token gespeichert")
+        }
+    }
+
+    fun exportZip(uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                repo.exportZip(outputStream)
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        repo.exportZip(out)
+                    } ?: throw IllegalStateException("Datei konnte nicht zum Schreiben geöffnet werden")
+                }
             }.onSuccess {
                 _messages.emit("Backup (.zip) erfolgreich exportiert")
             }.onFailure { err ->
@@ -361,10 +376,14 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun importZip(inputStream: InputStream) {
+    fun importZip(uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                repo.importZipReplaceAll(inputStream)
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { input ->
+                        repo.importZipReplaceAll(input)
+                    } ?: throw IllegalStateException("Datei konnte nicht gelesen werden")
+                }
             }.onSuccess { count ->
                 _selectedPersonId.value = null
                 _messages.emit("Backup wiederhergestellt ($count Personen)")
@@ -374,10 +393,14 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun exportGedcom(outputStream: OutputStream) {
+    fun exportGedcom(uri: Uri) {
         viewModelScope.launch {
             runCatching {
-                repo.exportGedcom(outputStream)
+                withContext(Dispatchers.IO) {
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        repo.exportGedcom(out)
+                    } ?: throw IllegalStateException("Datei konnte nicht zum Schreiben geöffnet werden")
+                }
             }.onSuccess {
                 _messages.emit("GEDCOM (.ged) exportiert")
             }.onFailure { err ->
@@ -391,7 +414,8 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             if (!silent) {
                 _updateState.value = UpdateUiState.Checking
             }
-            updateManager.checkForUpdate()
+            val token = prefs.githubToken.first()
+            updateManager.checkForUpdate(token)
                 .onSuccess { info ->
                     if (info != null) {
                         _updateState.value = UpdateUiState.Available(info)
@@ -417,9 +441,10 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
     fun downloadAndInstallUpdate(info: AppUpdateInfo) {
         viewModelScope.launch {
             _updateState.value = UpdateUiState.Downloading(info, 0f)
+            val token = prefs.githubToken.first()
             updateManager.downloadApk(
-                downloadUrl = info.apkDownloadUrl,
-                expectedSizeBytes = info.apkSizeBytes,
+                info = info,
+                githubToken = token,
                 onProgress = { progress ->
                     _updateState.value = UpdateUiState.Downloading(info, progress)
                 }

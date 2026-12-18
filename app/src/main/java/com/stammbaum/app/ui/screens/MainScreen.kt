@@ -160,15 +160,14 @@ fun MainScreen(viewModel: StammbaumViewModel) {
     var showMenu by remember { mutableStateOf(false) }
     var pendingDeletePerson by remember { mutableStateOf<PersonEntity?>(null) }
     var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var showTokenDialog by remember { mutableStateOf(false) }
 
     // SAF Launchers for ZIP & GEDCOM
     val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                viewModel.exportZip(out)
-            }
+            viewModel.exportZip(uri)
         }
     }
 
@@ -177,9 +176,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
     ) { uri ->
         if (uri != null) {
             if (state.persons.isEmpty()) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    viewModel.importZip(input)
-                }
+                viewModel.importZip(uri)
             } else {
                 pendingImportUri = uri
             }
@@ -190,9 +187,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null) {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                viewModel.exportGedcom(out)
-            }
+            viewModel.exportGedcom(uri)
         }
     }
 
@@ -423,6 +418,18 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                         viewModel.checkForUpdates(silent = false)
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (state.githubToken.isBlank()) "GitHub Update-Token setzen"
+                                            else "GitHub Update-Token ändern"
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        showTokenDialog = true
+                                    }
+                                )
                             }
                         }
                     }
@@ -639,9 +646,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             confirmButton = {
                 Button(
                     onClick = {
-                        context.contentResolver.openInputStream(importUri)?.use { input ->
-                            viewModel.importZip(input)
-                        }
+                        viewModel.importZip(importUri)
                         pendingImportUri = null
                     }
                 ) {
@@ -650,6 +655,45 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { pendingImportUri = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+    if (showTokenDialog) {
+        var tokenInput by remember(state.githubToken) { mutableStateOf(state.githubToken) }
+        AlertDialog(
+            onDismissRequest = { showTokenDialog = false },
+            title = { Text("GitHub Update-Token") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Für private GitHub-Repositories wird ein Personal Access Token (nur Leserecht auf Contents/Releases) benötigt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("GitHub Token (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setGithubToken(tokenInput)
+                        showTokenDialog = false
+                    }
+                ) {
+                    Text("Speichern")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTokenDialog = false }) {
                     Text("Abbrechen")
                 }
             }

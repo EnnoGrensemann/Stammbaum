@@ -20,6 +20,7 @@ import java.net.URL
 @Serializable
 data class GitHubAssetDto(
     val name: String,
+    val url: String = "",
     @SerialName("browser_download_url")
     val browserDownloadUrl: String,
     val size: Long = 0L
@@ -42,6 +43,7 @@ data class AppUpdateInfo(
     val releaseTitle: String,
     val releaseNotes: String,
     val apkDownloadUrl: String,
+    val apkApiUrl: String,
     val apkSizeBytes: Long
 )
 
@@ -88,6 +90,7 @@ object UpdateVersionComparator {
             releaseTitle = release.name.ifBlank { "Version $latestClean" },
             releaseNotes = release.body.trim(),
             apkDownloadUrl = apkAsset.browserDownloadUrl,
+            apkApiUrl = apkAsset.url,
             apkSizeBytes = apkAsset.size
         )
     }
@@ -100,32 +103,48 @@ class AppUpdateManager(private val context: Context) {
             "https://api.github.com/repos/EnnoGrensemann/Stammbaum/releases/latest"
     }
 
-    suspend fun checkForUpdate(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val conn = (URL(LATEST_RELEASE_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Stammbaum-Android/${BuildConfig.VERSION_NAME}")
-            }
-            try {
-                val code = conn.responseCode
-                if (code == 404) return@runCatching null
-                if (code !in 200..299) {
-                    throw IllegalStateException("GitHub API HTTP $code")
+    suspend fun checkForUpdate(githubToken: String? = null): Result<AppUpdateInfo?> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = githubToken?.trim().orEmpty()
+                val conn = (URL(LATEST_RELEASE_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "Stammbaum-Android/${BuildConfig.VERSION_NAME}")
+                    if (token.isNotEmpty()) {
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
                 }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                UpdateVersionComparator.parseRelease(body, BuildConfig.VERSION_NAME)
-            } finally {
-                conn.disconnect()
+                try {
+                    val code = conn.responseCode
+                    if (code == 404) {
+                        if (token.isEmpty()) {
+                            throw IllegalStateException(
+                                "Kein öffentliches Release gefunden (HTTP 404). Falls das Repository privat ist, hinterlege im Menü unter „GitHub Update-Token“ einen Token oder stelle das Repo auf öffentlich."
+                            )
+                        } else {
+                            return@runCatching null
+                        }
+                    }
+                    if (code == 401 || code == 403) {
+                        throw IllegalStateException("GitHub-Zugriff abgelehnt (HTTP $code). Bitte Update-Token prüfen.")
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("GitHub API HTTP $code")
+                    }
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    UpdateVersionComparator.parseRelease(body, BuildConfig.VERSION_NAME)
+                } finally {
+                    conn.disconnect()
+                }
             }
         }
-    }
 
     suspend fun downloadApk(
-        downloadUrl: String,
-        expectedSizeBytes: Long,
+        info: AppUpdateInfo,
+        githubToken: String? = null,
         onProgress: (Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
@@ -133,23 +152,57 @@ class AppUpdateManager(private val context: Context) {
             val outFile = File(updatesDir, "Stammbaum-update.apk")
             if (outFile.exists()) outFile.delete()
 
-            val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("User-Agent", "Stammbaum-Android/${BuildConfig.VERSION_NAME}")
+            val token = githubToken?.trim().orEmpty()
+            val initialUrl = if (token.isNotEmpty() && info.apkApiUrl.isNotBlank()) {
+                info.apkApiUrl
+            } else {
+                info.apkDownloadUrl
             }
+
+            var currentUrl = initialUrl
+            var useAuthHeader = token.isNotEmpty() && info.apkApiUrl.isNotBlank()
+            var conn: HttpURLConnection? = null
+
             try {
-                val code = conn.responseCode
+                // Follow redirects manually so Authorization header isn't stripped or rejected on S3
+                for (redirect in 0..5) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        setRequestProperty("User-Agent", "Stammbaum-Android/${BuildConfig.VERSION_NAME}")
+                        if (useAuthHeader) {
+                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("Accept", "application/octet-stream")
+                        }
+                    }
+                    val code = c.responseCode
+                    if (code in 300..399) {
+                        val location = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (location.isNullOrBlank()) {
+                            throw IllegalStateException("Ungültige Weiterleitung beim Download")
+                        }
+                        currentUrl = location
+                        useAuthHeader = false
+                        continue
+                    }
+                    conn = c
+                    break
+                }
+
+                val activeConn = conn ?: throw IllegalStateException("Zu viele Weiterleitungen")
+                val code = activeConn.responseCode
                 if (code !in 200..299) {
                     throw IllegalStateException("Download fehlgeschlagen (HTTP $code)")
                 }
-                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: expectedSizeBytes
+
+                val totalBytes = activeConn.contentLengthLong.takeIf { it > 0L } ?: info.apkSizeBytes
                 var downloaded = 0L
                 val buffer = ByteArray(16 * 1024)
 
-                conn.inputStream.use { input ->
+                activeConn.inputStream.use { input ->
                     FileOutputStream(outFile).use { output ->
                         while (true) {
                             val read = input.read(buffer)
@@ -165,7 +218,7 @@ class AppUpdateManager(private val context: Context) {
                 onProgress(1f)
                 outFile
             } finally {
-                conn.disconnect()
+                conn?.disconnect()
             }
         }
     }

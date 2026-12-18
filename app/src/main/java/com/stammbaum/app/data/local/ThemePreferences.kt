@@ -15,6 +15,7 @@ class ThemePreferences(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val GITHUB_TOKEN = stringPreferencesKey("github_token")
     }
 
     val themeMode: Flow<ThemeMode> = context.dataStore.data.map { prefs ->
@@ -26,11 +27,19 @@ class ThemePreferences(private val context: Context) {
         prefs[Keys.DYNAMIC_COLOR] ?: true
     }
 
+    val githubToken: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[Keys.GITHUB_TOKEN] ?: ""
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setGithubToken(token: String) {
+        context.dataStore.edit { it[Keys.GITHUB_TOKEN] = token.trim() }
     }
 }
