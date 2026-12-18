@@ -215,6 +215,7 @@ object AutoLayoutEngine {
                 clusters.addAll(bestOrder)
             }
 
+            orientTwoPersonClustersForSiblings(clusters, parentsOf)
             val ordered = clusters.flatten().toMutableList()
             rowOrders[gen] = ordered
             assignClustersCentered(clusters, y, computedPositions) { cluster ->
@@ -230,16 +231,6 @@ object AutoLayoutEngine {
         // Pass 3: Re-align child rows centered under their parents
         for ((gen, clusters) in rowClusters) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
-            for (i in clusters.indices) {
-                val c = clusters[i]
-                if (c.size == 2) {
-                    val x0 = parentsOf[c[0].id]?.mapNotNull { computedPositions[it]?.first }?.average()
-                    val x1 = parentsOf[c[1].id]?.mapNotNull { computedPositions[it]?.first }?.average()
-                    if (x0 != null && x1 != null && x0 > x1) {
-                        clusters[i] = listOf(c[1], c[0])
-                    }
-                }
-            }
             if (clusters.size > 1 && gen > minGen) {
                 clusters.sortBy { cluster ->
                     val allParentXs = cluster.flatMap { member ->
@@ -249,6 +240,7 @@ object AutoLayoutEngine {
                     else cluster.minOf { computedPositions[it.id]?.first ?: 0f }
                 }
             }
+            orientTwoPersonClustersForSiblings(clusters, parentsOf, computedPositions)
             val ordered = clusters.flatten().toMutableList()
             rowOrders[gen] = ordered
             if (gen > minGen) {
@@ -342,11 +334,75 @@ object AutoLayoutEngine {
             }
         }
 
+        // Compact excessive empty gaps (> HORIZONTAL_GAP * 2.2) so tree doesn't stretch too wide
+        val maxAllowedGap = HORIZONTAL_GAP * 2.2f
+        if (clusters.size > 1) {
+            for (i in 1 until clusters.size) {
+                val prevEnd = starts[i - 1] + widths[i - 1]
+                if (starts[i] - prevEnd > maxAllowedGap) {
+                    val excess = (starts[i] - prevEnd) - maxAllowedGap
+                    starts[i] -= excess
+                }
+            }
+        }
+
         clusters.forEachIndexed { cIdx, cluster ->
             var x = starts[cIdx]
             cluster.forEachIndexed { mIdx, person ->
                 computedPositions[person.id] = Pair(x, y)
                 x += CARD_WIDTH + if (mIdx < cluster.lastIndex) PARTNER_GAP else 0f
+            }
+        }
+    }
+
+    private fun orientTwoPersonClustersForSiblings(
+        clusters: MutableList<List<PersonEntity>>,
+        parentsOf: Map<String, List<String>>,
+        computedPositions: Map<String, Pair<Float, Float>> = emptyMap()
+    ) {
+        // Map each parent-set to the cluster indices containing its children
+        val parentSetToClusterIndices = mutableMapOf<List<String>, MutableList<Int>>()
+        clusters.forEachIndexed { cIdx, cluster ->
+            for (member in cluster) {
+                val pKey = parentsOf[member.id]?.distinct()?.sorted().orEmpty()
+                if (pKey.isNotEmpty()) {
+                    parentSetToClusterIndices.getOrPut(pKey) { mutableListOf() }.add(cIdx)
+                }
+            }
+        }
+
+        for (i in clusters.indices) {
+            val c = clusters[i]
+            if (c.size != 2) continue
+            val p0 = parentsOf[c[0].id]?.distinct()?.sorted().orEmpty()
+            val p1 = parentsOf[c[1].id]?.distinct()?.sorted().orEmpty()
+
+            if (p0.isNotEmpty() && p1.isNotEmpty()) {
+                val x0 = p0.mapNotNull { computedPositions[it]?.first }.average()
+                val x1 = p1.mapNotNull { computedPositions[it]?.first }.average()
+                if (!x0.isNaN() && !x1.isNaN() && x0 > x1) {
+                    clusters[i] = listOf(c[1], c[0])
+                }
+            } else if (p0.isNotEmpty() && p1.isEmpty()) {
+                // c[0] has parents, c[1] is married-in: put c[0] on the side facing its siblings
+                val sibIndices = parentSetToClusterIndices[p0].orEmpty().filter { it != i }
+                if (sibIndices.isNotEmpty()) {
+                    val avgSibIdx = sibIndices.average()
+                    if (avgSibIdx > i) {
+                        // Siblings are to the right -> c[0] on right, married-in c[1] on left
+                        clusters[i] = listOf(c[1], c[0])
+                    }
+                }
+            } else if (p1.isNotEmpty() && p0.isEmpty()) {
+                // c[1] has parents, c[0] is married-in: put c[1] on the side facing its siblings
+                val sibIndices = parentSetToClusterIndices[p1].orEmpty().filter { it != i }
+                if (sibIndices.isNotEmpty()) {
+                    val avgSibIdx = sibIndices.average()
+                    if (avgSibIdx < i) {
+                        // Siblings are to the left -> c[1] on left, married-in c[0] on right
+                        clusters[i] = listOf(c[1], c[0])
+                    }
+                }
             }
         }
     }

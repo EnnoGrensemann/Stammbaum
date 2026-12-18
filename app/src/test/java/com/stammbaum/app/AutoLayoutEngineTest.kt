@@ -114,5 +114,13 @@ class AutoLayoutEngineTest {
         val minSib = minOf(ennoX, amkeX)
         val maxSib = maxOf(ennoX, amkeX)
         assertThat(ellaX !in minSib..maxSib).isTrue()
+
+        // Joachim must NOT be placed between sisters Gudrun and Claudia
+        val gudrunX = laidOut.getValue("gudrun").posX
+        val claudiaX = laidOut.getValue("claudia").posX
+        val joachimX = laidOut.getValue("joachim").posX
+        val minSister = minOf(gudrunX, claudiaX)
+        val maxSister = maxOf(gudrunX, claudiaX)
+        assertThat(joachimX !in minSister..maxSister).isTrue()
     }
 }
