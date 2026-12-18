@@ -182,13 +182,20 @@ fun FamilyTreeCanvas(
                     val startX = avatarRightX(left)
                     val endX = avatarLeftX(right)
 
+                    val (pColor, pWidth, pEffect) = when {
+                        sub.isFormer -> Triple(errorColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
+                        sub == PartnershipSubType.MARRIED -> Triple(partnerColor, partnerStrokeWidth, null)
+                        sub == PartnershipSubType.WIDOWED -> Triple(partnerColor.copy(alpha = 0.75f), 2.dp.toPx(), null)
+                        else -> Triple(lineColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect) // Unmarried partnership
+                    }
+
                     drawLine(
-                        color = if (sub.isFormer) errorColor.copy(alpha = 0.75f) else partnerColor,
+                        color = pColor,
                         start = Offset(startX, y1),
                         end = Offset(endX, y2),
-                        strokeWidth = partnerStrokeWidth,
+                        strokeWidth = pWidth,
                         cap = StrokeCap.Round,
-                        pathEffect = if (sub.isFormer) dashEffect else null
+                        pathEffect = pEffect
                     )
                 }
 
@@ -218,6 +225,19 @@ fun FamilyTreeCanvas(
                         val p2 = parents[1]
                         val midX = (centerX(p1) + centerX(p2)) / 2f
                         val sameRow = abs(p1.posY - p2.posY) < 10f
+                        if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
+                            // Subtle co-parent connector when no explicit partnership was entered
+                            val left = if (p1.posX <= p2.posX) p1 else p2
+                            val right = if (p1.posX <= p2.posX) p2 else p1
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.45f),
+                                start = Offset(avatarRightX(left), avatarCenterY(left)),
+                                end = Offset(avatarLeftX(right), avatarCenterY(right)),
+                                strokeWidth = 1.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = fineDash
+                            )
+                        }
                         val startY = if (sameRow) avatarCenterY(p1) else maxOf(topY(p1), topY(p2)) + cardHeightPx
                         Pair(midX, startY)
                     } else {

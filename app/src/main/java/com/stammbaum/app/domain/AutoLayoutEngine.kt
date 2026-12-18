@@ -46,6 +46,19 @@ object AutoLayoutEngine {
             }
         }
 
+        // Also treat co-parents (parents sharing a child) as a layout cluster so they stay side-by-side
+        for ((_, pIds) in parentsOf) {
+            val distinct = pIds.distinct()
+            if (distinct.size >= 2) {
+                val p1 = distinct[0]
+                val p2 = distinct[1]
+                if (p2 !in partnerMap[p1].orEmpty()) {
+                    partnerMap.getOrPut(p1) { mutableListOf() }.add(p2)
+                    partnerMap.getOrPut(p2) { mutableListOf() }.add(p1)
+                }
+            }
+        }
+
         val minGen = rows.keys.firstOrNull() ?: 0
         val computedPositions = mutableMapOf<String, Pair<Float, Float>>()
 

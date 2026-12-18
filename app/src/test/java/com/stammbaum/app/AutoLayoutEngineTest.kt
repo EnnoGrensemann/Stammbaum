@@ -33,4 +33,39 @@ class AutoLayoutEngineTest {
         assertThat(abs(a.posX - b.posX)).isAtLeast(AutoLayoutEngine.CARD_WIDTH)
         assertThat(c.posY).isGreaterThan(a.posY)
     }
+
+    @Test
+    fun clustersCoParentsSideBySideEvenWithoutPartnershipRecord() {
+        val ewald = PersonEntity(id = "ewald", firstName = "Ewald", lastName = "G")
+        val amke = PersonEntity(id = "amke", firstName = "Amke", lastName = "G")
+        val enno = PersonEntity(id = "enno", firstName = "Enno", lastName = "G")
+        val tomke = PersonEntity(id = "tomke", firstName = "Tomke", lastName = "G")
+        val andreas = PersonEntity(id = "andreas", firstName = "Andreas", lastName = "B")
+        val merle = PersonEntity(id = "merle", firstName = "Merle", lastName = "B")
+
+        val rels = listOf(
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "amke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "enno", toPersonId = "tomke", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "amke", toPersonId = "merle", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "andreas", toPersonId = "merle", type = RelationshipType.PARENT_CHILD)
+        )
+
+        val laidOut = AutoLayoutEngine.layout(
+            listOf(ewald, amke, enno, tomke, andreas, merle),
+            rels,
+            forceAll = true
+        ).associateBy { it.id }
+
+        val amkeX = laidOut.getValue("amke").posX
+        val andreasX = laidOut.getValue("andreas").posX
+        val ennoX = laidOut.getValue("enno").posX
+        val tomkeX = laidOut.getValue("tomke").posX
+
+        // Amke and Andreas must be adjacent (neither Enno nor Tomke between them)
+        val minCo = minOf(amkeX, andreasX)
+        val maxCo = maxOf(amkeX, andreasX)
+        assertThat(ennoX !in minCo..maxCo).isTrue()
+        assertThat(tomkeX !in minCo..maxCo).isTrue()
+    }
 }
