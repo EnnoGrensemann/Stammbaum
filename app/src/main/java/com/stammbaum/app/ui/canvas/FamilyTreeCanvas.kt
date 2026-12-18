@@ -216,6 +216,16 @@ fun FamilyTreeCanvas(
                     familyGroups.getOrPut(key) { mutableListOf() }.add(child)
                 }
 
+                data class FamilyBusSpec(
+                    val stemX: Float,
+                    val stemY: Float,
+                    val minChildTopY: Float,
+                    val busMinX: Float,
+                    val busMaxX: Float,
+                    val children: List<PersonEntity>
+                )
+
+                val busSpecs = mutableListOf<FamilyBusSpec>()
                 for ((parentIds, children) in familyGroups) {
                     val parents = parentIds.mapNotNull { personMap[it] }
                     if (parents.isEmpty() || children.isEmpty()) continue
@@ -226,7 +236,6 @@ fun FamilyTreeCanvas(
                         val midX = (centerX(p1) + centerX(p2)) / 2f
                         val sameRow = abs(p1.posY - p2.posY) < 10f
                         if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
-                            // Subtle co-parent connector when no explicit partnership was entered
                             val left = if (p1.posX <= p2.posX) p1 else p2
                             val right = if (p1.posX <= p2.posX) p2 else p1
                             drawLine(
@@ -245,35 +254,64 @@ fun FamilyTreeCanvas(
                         Pair(centerX(p), topY(p) + cardHeightPx - 4.dp.toPx())
                     }
 
-                    val minChildTopY = children.minOf { topY(it) }
-                    val busY = (minChildTopY - verticalGapPx * 0.42f).coerceAtLeast(stemY + 12.dp.toPx())
+                    val childXs = children.map { centerX(it) }
+                    busSpecs.add(
+                        FamilyBusSpec(
+                            stemX = stemX,
+                            stemY = stemY,
+                            minChildTopY = children.minOf { topY(it) },
+                            busMinX = minOf(stemX, childXs.min()),
+                            busMaxX = maxOf(stemX, childXs.max()),
+                            children = children
+                        )
+                    )
+                }
+
+                // Assign distinct vertical lanes when two family buses on the same row overlap horizontally
+                val laneSpacing = 12.dp.toPx()
+                val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+                for (spec in busSpecs.sortedBy { it.busMaxX - it.busMinX }) {
+                    val bandKey = (spec.minChildTopY / 20f).roundToInt()
+                    var lane = 0
+                    while (true) {
+                        val occupied = usedLanesByBand.getOrPut(bandKey * 100 + lane) { mutableListOf() }
+                        val overlaps = occupied.any { (a, b) ->
+                            spec.busMinX <= b + 8f && spec.busMaxX >= a - 8f
+                        }
+                        if (!overlaps) {
+                            occupied.add(spec.busMinX to spec.busMaxX)
+                            break
+                        }
+                        lane++
+                    }
+
+                    val maxBusY = spec.minChildTopY - 10.dp.toPx()
+                    val minBusY = spec.stemY + 10.dp.toPx()
+                    val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
+                    val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
 
                     // Vertical stem down from parent/couple midpoint to busY
                     drawLine(
                         color = lineColor,
-                        start = Offset(stemX, stemY),
-                        end = Offset(stemX, busY),
+                        start = Offset(spec.stemX, spec.stemY),
+                        end = Offset(spec.stemX, busY),
                         strokeWidth = strokeWidth,
                         cap = StrokeCap.Round
                     )
 
-                    val childXs = children.map { centerX(it) }
-                    val busMinX = minOf(stemX, childXs.min())
-                    val busMaxX = maxOf(stemX, childXs.max())
-
                     // Horizontal bus line across all children
-                    if (abs(busMaxX - busMinX) > 1f) {
+                    if (abs(spec.busMaxX - spec.busMinX) > 1f) {
                         drawLine(
                             color = lineColor,
-                            start = Offset(busMinX, busY),
-                            end = Offset(busMaxX, busY),
+                            start = Offset(spec.busMinX, busY),
+                            end = Offset(spec.busMaxX, busY),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
                         )
                     }
 
                     // Vertical drops down to each child's avatar top
-                    for (child in children) {
+                    for (child in spec.children) {
                         val cx = centerX(child)
                         val cy = topY(child)
                         drawLine(

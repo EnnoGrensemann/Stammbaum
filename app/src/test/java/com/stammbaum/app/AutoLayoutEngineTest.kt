@@ -68,4 +68,51 @@ class AutoLayoutEngineTest {
         assertThat(ennoX !in minCo..maxCo).isTrue()
         assertThat(tomkeX !in minCo..maxCo).isTrue()
     }
+
+    @Test
+    fun avoidsSplittingSiblingsWhenGrandparentAdded() {
+        val wilma = PersonEntity(id = "wilma", firstName = "Wilma", lastName = "R")
+        val claudia = PersonEntity(id = "claudia", firstName = "Claudia", lastName = "R")
+        val folker = PersonEntity(id = "folker", firstName = "Folker", lastName = "M")
+        val gudrun = PersonEntity(id = "gudrun", firstName = "Gudrun", lastName = "R")
+        val joachim = PersonEntity(id = "joachim", firstName = "Joachim", lastName = "P")
+        val ewald = PersonEntity(id = "ewald", firstName = "Ewald", lastName = "G")
+        val christa = PersonEntity(id = "christa", firstName = "Christa", lastName = "G")
+        val tomke = PersonEntity(id = "tomke", firstName = "Tomke", lastName = "G")
+        val enno = PersonEntity(id = "enno", firstName = "Enno", lastName = "G")
+        val ella = PersonEntity(id = "ella", firstName = "Ella", lastName = "P")
+        val amke = PersonEntity(id = "amke", firstName = "Amke", lastName = "G")
+
+        val rels = listOf(
+            RelationshipEntity(fromPersonId = "wilma", toPersonId = "claudia", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "wilma", toPersonId = "gudrun", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "claudia", toPersonId = "folker", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "gudrun", toPersonId = "joachim", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "christa", type = RelationshipType.PARTNERSHIP),
+            RelationshipEntity(fromPersonId = "claudia", toPersonId = "tomke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "folker", toPersonId = "tomke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "gudrun", toPersonId = "ella", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "joachim", toPersonId = "ella", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christa", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "ewald", toPersonId = "amke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christa", toPersonId = "amke", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "tomke", toPersonId = "enno", type = RelationshipType.PARTNERSHIP)
+        )
+
+        val laidOut = AutoLayoutEngine.layout(
+            listOf(wilma, claudia, folker, gudrun, joachim, ewald, christa, tomke, enno, ella, amke),
+            rels,
+            forceAll = true
+        ).associateBy { it.id }
+
+        val ellaX = laidOut.getValue("ella").posX
+        val ennoX = laidOut.getValue("enno").posX
+        val amkeX = laidOut.getValue("amke").posX
+
+        // Ella must NOT be placed between Enno and Amke
+        val minSib = minOf(ennoX, amkeX)
+        val maxSib = maxOf(ennoX, amkeX)
+        assertThat(ellaX !in minSib..maxSib).isTrue()
+    }
 }

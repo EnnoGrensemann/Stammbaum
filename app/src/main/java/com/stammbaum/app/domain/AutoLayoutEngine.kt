@@ -64,6 +64,7 @@ object AutoLayoutEngine {
 
         // Pass 1: Top-down ordering with partner clustering + parent barycenter
         val rowOrders = mutableMapOf<Int, MutableList<PersonEntity>>()
+        val rowClusters = mutableMapOf<Int, MutableList<List<PersonEntity>>>()
 
         for ((gen, rowPersons) in rows) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
@@ -130,7 +131,6 @@ object AutoLayoutEngine {
                         if (crossAfter < crossBefore) {
                             improved = true
                         } else {
-                            // Revert
                             sortedClusters[i + 1] = sortedClusters[i]
                             sortedClusters[i] = tmp
                         }
@@ -138,23 +138,78 @@ object AutoLayoutEngine {
                 }
             }
 
+            rowClusters[gen] = sortedClusters
             val ordered = sortedClusters.flatten().toMutableList()
             rowOrders[gen] = ordered
             assignRowPositions(ordered, y, partnerMap, computedPositions)
         }
 
-        // Pass 2: Bottom-up centering of parent couples over their children (without introducing overlaps)
+        // Pass 2: Bottom-up cluster-swap to minimize crossings with children below (e.g. when adding grandparents)
         val reversedGens = rows.keys.sortedDescending()
         for (gen in reversedGens) {
-            val ordered = rowOrders[gen] ?: continue
+            val clusters = rowClusters[gen] ?: continue
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
-            // Compute desired X from children if person has children
+            if (clusters.size > 1) {
+                var improved = true
+                var passes = 0
+                while (improved && passes < 8) {
+                    improved = false
+                    passes++
+                    for (i in 0 until clusters.size - 1) {
+                        val flatBefore = clusters.flatten()
+                        val crossBefore = countRowCrossings(flatBefore, parentsOf, computedPositions) +
+                            countRowCrossings(flatBefore, childrenOf, computedPositions)
+                        val tmp = clusters[i]
+                        clusters[i] = clusters[i + 1]
+                        clusters[i + 1] = tmp
+                        val flatAfter = clusters.flatten()
+                        val crossAfter = countRowCrossings(flatAfter, parentsOf, computedPositions) +
+                            countRowCrossings(flatAfter, childrenOf, computedPositions)
+                        if (crossAfter < crossBefore) {
+                            improved = true
+                        } else {
+                            clusters[i + 1] = clusters[i]
+                            clusters[i] = tmp
+                        }
+                    }
+                }
+            }
+            val ordered = clusters.flatten().toMutableList()
+            rowOrders[gen] = ordered
             val desired = ordered.map { p ->
                 val cXs = childrenOf[p.id]?.mapNotNull { computedPositions[it]?.first }
                 if (!cXs.isNullOrEmpty()) cXs.average().toFloat() else computedPositions[p.id]?.first ?: 0f
             }
-            // Shift entire row only if needed or keep clean non-overlapping spacing
             assignRowPositions(ordered, y, partnerMap, computedPositions, desiredCenterShift = desired)
+        }
+
+        // Pass 3: Re-align child rows under the updated parent positions
+        for ((gen, clusters) in rowClusters) {
+            val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
+            if (clusters.size > 1) {
+                // Re-sort clusters by updated parent X
+                clusters.sortBy { cluster ->
+                    val allParentXs = cluster.flatMap { member ->
+                        parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
+                    }
+                    if (allParentXs.isNotEmpty()) allParentXs.average().toFloat()
+                    else cluster.minOf { computedPositions[it.id]?.first ?: 0f }
+                }
+            }
+            // Re-orient 2-person clusters to match updated parent X
+            for (i in clusters.indices) {
+                val c = clusters[i]
+                if (c.size == 2) {
+                    val x0 = parentsOf[c[0].id]?.mapNotNull { computedPositions[it]?.first }?.average()
+                    val x1 = parentsOf[c[1].id]?.mapNotNull { computedPositions[it]?.first }?.average()
+                    if (x0 != null && x1 != null && x0 > x1) {
+                        clusters[i] = listOf(c[1], c[0])
+                    }
+                }
+            }
+            val ordered = clusters.flatten().toMutableList()
+            rowOrders[gen] = ordered
+            assignRowPositions(ordered, y, partnerMap, computedPositions)
         }
 
         return persons.map { person ->
