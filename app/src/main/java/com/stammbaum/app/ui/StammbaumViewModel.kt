@@ -1,0 +1,366 @@
+package com.stammbaum.app.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.stammbaum.app.StammbaumApp
+import com.stammbaum.app.data.local.PersonEntity
+import com.stammbaum.app.data.local.RelationshipEntity
+import com.stammbaum.app.data.model.ExtendedSubType
+import com.stammbaum.app.data.model.FlexibleDate
+import com.stammbaum.app.data.model.Gender
+import com.stammbaum.app.data.model.ParentChildSubType
+import com.stammbaum.app.data.model.PartnershipSubType
+import com.stammbaum.app.data.model.RelationshipType
+import com.stammbaum.app.data.model.ThemeMode
+import com.stammbaum.app.domain.AutoLayoutEngine
+import com.stammbaum.app.domain.RelationshipResolver
+import com.stammbaum.app.domain.ResolvedRelation
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+
+enum class QuickRelationKind(val titleDe: String) {
+    PARENT("Elternteil hinzufügen"),
+    CHILD("Kind hinzufügen"),
+    PARTNER("Partner/in hinzufügen"),
+    EX_PARTNER("Ex-Partner/in hinzufügen"),
+    EXTENDED("Weitere Beziehung hinzufügen")
+}
+
+data class QuickRelationContext(
+    val anchorPerson: PersonEntity,
+    val kind: QuickRelationKind
+)
+
+data class StammbaumUiState(
+    val persons: List<PersonEntity> = emptyList(),
+    val relationships: List<RelationshipEntity> = emptyList(),
+    val selectedPersonId: String? = null,
+    val searchQuery: String = "",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true
+) {
+    val selectedPerson: PersonEntity?
+        get() = persons.firstOrNull { it.id == selectedPersonId }
+
+    val searchResults: List<PersonEntity>
+        get() {
+            val q = searchQuery.trim()
+            if (q.isEmpty()) return emptyList()
+            return persons.filter { p ->
+                p.fullName.contains(q, ignoreCase = true) ||
+                    (p.birthName?.contains(q, ignoreCase = true) == true)
+            }
+        }
+}
+
+class StammbaumViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as StammbaumApp
+    private val repo = app.repository
+    private val prefs = app.themePreferences
+
+    private val _selectedPersonId = MutableStateFlow<String?>(null)
+    private val _searchQuery = MutableStateFlow("")
+
+    private val _messages = MutableSharedFlow<String>()
+    val messages = _messages.asSharedFlow()
+
+    val uiState: StateFlow<StammbaumUiState> = combine(
+        repo.persons,
+        repo.relationships,
+        _selectedPersonId,
+        _searchQuery,
+        prefs.themeMode,
+        prefs.dynamicColor
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        StammbaumUiState(
+            persons = values[0] as List<PersonEntity>,
+            relationships = values[1] as List<RelationshipEntity>,
+            selectedPersonId = values[2] as String?,
+            searchQuery = values[3] as String,
+            themeMode = values[4] as ThemeMode,
+            dynamicColor = values[5] as Boolean
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = StammbaumUiState()
+    )
+
+    fun getPortraitFile(photoPath: String?): File? = repo.imageStorage.getPortraitFile(photoPath)
+
+    fun selectPerson(personId: String?) {
+        _selectedPersonId.value = personId
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun resolveRelationsFor(personId: String): List<ResolvedRelation> {
+        val state = uiState.value
+        return RelationshipResolver.resolveForPerson(personId, state.persons, state.relationships)
+    }
+
+    fun savePersonAndOptionalRelation(
+        existingPerson: PersonEntity?,
+        firstName: String,
+        lastName: String,
+        birthName: String?,
+        gender: Gender,
+        birthDate: FlexibleDate?,
+        deathDate: FlexibleDate?,
+        notes: String?,
+        pickedPhotoUri: Uri?,
+        removeExistingPhoto: Boolean,
+        relationContext: QuickRelationContext?,
+        partnershipSubType: PartnershipSubType = PartnershipSubType.MARRIED,
+        parentChildSubType: ParentChildSubType = ParentChildSubType.BIOLOGICAL,
+        extendedSubType: ExtendedSubType = ExtendedSubType.AUNT_UNCLE,
+        customExtendedLabel: String? = null
+    ) {
+        viewModelScope.launch {
+            val currentPersons = uiState.value.persons
+            val finalPhotoPath = when {
+                pickedPhotoUri != null -> {
+                    val saved = repo.savePortraitFromUri(pickedPhotoUri)
+                    if (saved != null && existingPerson?.photoPath != null) {
+                        repo.imageStorage.deletePortrait(existingPerson.photoPath)
+                    }
+                    saved ?: existingPerson?.photoPath
+                }
+                removeExistingPhoto -> {
+                    repo.imageStorage.deletePortrait(existingPerson?.photoPath)
+                    null
+                }
+                else -> existingPerson?.photoPath
+            }
+
+            val personId = existingPerson?.id ?: UUID.randomUUID().toString()
+            val (posX, posY) = if (existingPerson != null) {
+                Pair(existingPerson.posX, existingPerson.posY)
+            } else {
+                val direction = when (relationContext?.kind) {
+                    QuickRelationKind.PARENT -> -1
+                    QuickRelationKind.CHILD -> +1
+                    QuickRelationKind.PARTNER, QuickRelationKind.EX_PARTNER -> 0
+                    QuickRelationKind.EXTENDED -> when (extendedSubType) {
+                        ExtendedSubType.AUNT_UNCLE,
+                        ExtendedSubType.GREAT_AUNT_UNCLE,
+                        ExtendedSubType.GRANDPARENT,
+                        ExtendedSubType.GREAT_GRANDPARENT -> -1
+                        ExtendedSubType.NIECE_NEPHEW -> +1
+                        else -> 0
+                    }
+                    null -> 0
+                }
+                AutoLayoutEngine.suggestPositionNear(
+                    anchor = relationContext?.anchorPerson,
+                    relativeDirection = direction,
+                    existingPersons = currentPersons
+                )
+            }
+
+            val person = PersonEntity(
+                id = personId,
+                firstName = firstName.trim(),
+                lastName = lastName.trim(),
+                birthName = birthName?.trim()?.takeIf { it.isNotEmpty() },
+                gender = gender,
+                birthDate = birthDate,
+                deathDate = deathDate,
+                photoPath = finalPhotoPath,
+                notes = notes?.trim()?.takeIf { it.isNotEmpty() },
+                posX = posX,
+                posY = posY,
+                isPinnedPosition = existingPerson?.isPinnedPosition ?: false,
+                createdAt = existingPerson?.createdAt ?: System.currentTimeMillis()
+            )
+            repo.savePerson(person)
+
+            if (relationContext != null && existingPerson == null) {
+                createRelationshipInternal(
+                    anchorId = relationContext.anchorPerson.id,
+                    otherId = person.id,
+                    kind = relationContext.kind,
+                    partnershipSubType = partnershipSubType,
+                    parentChildSubType = parentChildSubType,
+                    extendedSubType = extendedSubType,
+                    customExtendedLabel = customExtendedLabel
+                )
+            }
+
+            _selectedPersonId.value = person.id
+        }
+    }
+
+    fun linkExistingPerson(
+        anchorPersonId: String,
+        targetPersonId: String,
+        kind: QuickRelationKind,
+        partnershipSubType: PartnershipSubType = PartnershipSubType.MARRIED,
+        parentChildSubType: ParentChildSubType = ParentChildSubType.BIOLOGICAL,
+        extendedSubType: ExtendedSubType = ExtendedSubType.AUNT_UNCLE,
+        customExtendedLabel: String? = null
+    ) {
+        if (anchorPersonId == targetPersonId) return
+        viewModelScope.launch {
+            createRelationshipInternal(
+                anchorId = anchorPersonId,
+                otherId = targetPersonId,
+                kind = kind,
+                partnershipSubType = partnershipSubType,
+                parentChildSubType = parentChildSubType,
+                extendedSubType = extendedSubType,
+                customExtendedLabel = customExtendedLabel
+            )
+            _messages.emit("Beziehung verknüpft")
+        }
+    }
+
+    private suspend fun createRelationshipInternal(
+        anchorId: String,
+        otherId: String,
+        kind: QuickRelationKind,
+        partnershipSubType: PartnershipSubType,
+        parentChildSubType: ParentChildSubType,
+        extendedSubType: ExtendedSubType,
+        customExtendedLabel: String?
+    ) {
+        val rel = when (kind) {
+            QuickRelationKind.PARENT -> RelationshipEntity(
+                fromPersonId = otherId,
+                toPersonId = anchorId,
+                type = RelationshipType.PARENT_CHILD,
+                subType = parentChildSubType.name
+            )
+            QuickRelationKind.CHILD -> RelationshipEntity(
+                fromPersonId = anchorId,
+                toPersonId = otherId,
+                type = RelationshipType.PARENT_CHILD,
+                subType = parentChildSubType.name
+            )
+            QuickRelationKind.PARTNER -> RelationshipEntity(
+                fromPersonId = anchorId,
+                toPersonId = otherId,
+                type = RelationshipType.PARTNERSHIP,
+                subType = partnershipSubType.name
+            )
+            QuickRelationKind.EX_PARTNER -> RelationshipEntity(
+                fromPersonId = anchorId,
+                toPersonId = otherId,
+                type = RelationshipType.PARTNERSHIP,
+                subType = if (partnershipSubType.isFormer) partnershipSubType.name else PartnershipSubType.DIVORCED.name
+            )
+            QuickRelationKind.EXTENDED -> RelationshipEntity(
+                fromPersonId = anchorId,
+                toPersonId = otherId,
+                type = RelationshipType.EXTENDED,
+                subType = extendedSubType.name,
+                customLabel = customExtendedLabel?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+        repo.addRelationship(rel)
+    }
+
+    fun updatePersonCanvasPosition(personId: String, newX: Float, newY: Float) {
+        val person = uiState.value.persons.firstOrNull { it.id == personId } ?: return
+        viewModelScope.launch {
+            repo.savePerson(
+                person.copy(
+                    posX = newX,
+                    posY = newY,
+                    isPinnedPosition = true
+                )
+            )
+        }
+    }
+
+    fun tidyLayout() {
+        val state = uiState.value
+        if (state.persons.isEmpty()) return
+        viewModelScope.launch {
+            val updated = AutoLayoutEngine.layout(
+                persons = state.persons,
+                relationships = state.relationships,
+                forceAll = true
+            )
+            repo.updatePersonPositions(updated)
+            _messages.emit("Stammbaum aufgeräumt")
+        }
+    }
+
+    fun deletePerson(person: PersonEntity) {
+        viewModelScope.launch {
+            if (_selectedPersonId.value == person.id) {
+                _selectedPersonId.value = null
+            }
+            repo.deletePerson(person)
+            _messages.emit("${person.fullName} gelöscht")
+        }
+    }
+
+    fun deleteRelationship(relationshipId: String) {
+        viewModelScope.launch {
+            repo.deleteRelationship(relationshipId)
+            _messages.emit("Beziehung entfernt")
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { prefs.setDynamicColor(enabled) }
+    }
+
+    fun exportZip(outputStream: OutputStream) {
+        viewModelScope.launch {
+            runCatching {
+                repo.exportZip(outputStream)
+            }.onSuccess {
+                _messages.emit("Backup (.zip) erfolgreich exportiert")
+            }.onFailure { err ->
+                _messages.emit("Export fehlgeschlagen: ${err.localizedMessage ?: "Unbekannter Fehler"}")
+            }
+        }
+    }
+
+    fun importZip(inputStream: InputStream) {
+        viewModelScope.launch {
+            runCatching {
+                repo.importZipReplaceAll(inputStream)
+            }.onSuccess { count ->
+                _selectedPersonId.value = null
+                _messages.emit("Backup wiederhergestellt ($count Personen)")
+            }.onFailure { err ->
+                _messages.emit("Import fehlgeschlagen: ${err.localizedMessage ?: "Ungültige Datei"}")
+            }
+        }
+    }
+
+    fun exportGedcom(outputStream: OutputStream) {
+        viewModelScope.launch {
+            runCatching {
+                repo.exportGedcom(outputStream)
+            }.onSuccess {
+                _messages.emit("GEDCOM (.ged) exportiert")
+            }.onFailure { err ->
+                _messages.emit("GEDCOM-Export fehlgeschlagen: ${err.localizedMessage ?: "Fehler"}")
+            }
+        }
+    }
+}

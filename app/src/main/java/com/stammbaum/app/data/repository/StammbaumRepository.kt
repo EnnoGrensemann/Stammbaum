@@ -1,0 +1,76 @@
+package com.stammbaum.app.data.repository
+
+import android.net.Uri
+import com.stammbaum.app.data.export.ExportImportManager
+import com.stammbaum.app.data.export.GedcomExporter
+import com.stammbaum.app.data.local.PersonEntity
+import com.stammbaum.app.data.local.RelationshipEntity
+import com.stammbaum.app.data.local.StammbaumDao
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
+
+class StammbaumRepository(
+    private val dao: StammbaumDao,
+    val imageStorage: ImageStorageManager
+) {
+    val persons: Flow<List<PersonEntity>> = dao.observeAllPersons()
+    val relationships: Flow<List<RelationshipEntity>> = dao.observeAllRelationships()
+
+    suspend fun savePerson(person: PersonEntity) = withContext(Dispatchers.IO) {
+        dao.insertPerson(person.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun updatePersonPositions(persons: List<PersonEntity>) = withContext(Dispatchers.IO) {
+        dao.updatePersons(persons)
+    }
+
+    suspend fun deletePerson(person: PersonEntity) = withContext(Dispatchers.IO) {
+        imageStorage.deletePortrait(person.photoPath)
+        dao.deletePersonById(person.id)
+    }
+
+    suspend fun addRelationship(relationship: RelationshipEntity) = withContext(Dispatchers.IO) {
+        dao.insertRelationship(relationship)
+    }
+
+    suspend fun deleteRelationship(relationshipId: String) = withContext(Dispatchers.IO) {
+        dao.deleteRelationshipById(relationshipId)
+    }
+
+    suspend fun savePortraitFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
+        imageStorage.saveImageFromUri(uri)
+    }
+
+    suspend fun exportZip(outputStream: OutputStream) = withContext(Dispatchers.IO) {
+        val allPersons = dao.getAllPersonsOnce()
+        val allRelationships = dao.getAllRelationshipsOnce()
+        ExportImportManager.exportToZip(
+            outputStream = outputStream,
+            persons = allPersons,
+            relationships = allRelationships,
+            imageReader = { fileName ->
+                imageStorage.getPortraitFile(fileName)?.readBytes()
+            }
+        )
+    }
+
+    suspend fun importZipReplaceAll(inputStream: InputStream): Int = withContext(Dispatchers.IO) {
+        val imported = ExportImportManager.importFromZip(inputStream)
+        imageStorage.clearAllPortraits()
+        for ((fileName, bytes) in imported.images) {
+            imageStorage.saveRawImageBytes(bytes, fileName)
+        }
+        dao.replaceAllData(imported.persons, imported.relationships)
+        imported.persons.size
+    }
+
+    suspend fun exportGedcom(outputStream: OutputStream) = withContext(Dispatchers.IO) {
+        val allPersons = dao.getAllPersonsOnce()
+        val allRelationships = dao.getAllRelationshipsOnce()
+        val gedcom = GedcomExporter.export(allPersons, allRelationships)
+        outputStream.write(gedcom.toByteArray(Charsets.UTF_8))
+    }
+}

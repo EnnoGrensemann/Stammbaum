@@ -1,0 +1,641 @@
+package com.stammbaum.app.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CenterFocusStrong
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SettingsBrightness
+import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stammbaum.app.data.local.PersonEntity
+import com.stammbaum.app.data.model.ThemeMode
+import com.stammbaum.app.domain.AutoLayoutEngine
+import com.stammbaum.app.ui.QuickRelationContext
+import com.stammbaum.app.ui.StammbaumViewModel
+import com.stammbaum.app.ui.canvas.FamilyTreeCanvas
+import com.stammbaum.app.ui.canvas.PersonAvatar
+import com.stammbaum.app.ui.sheets.LinkExistingPersonSheet
+import com.stammbaum.app.ui.sheets.PersonDetailSheet
+import com.stammbaum.app.ui.sheets.PersonEditorSheet
+import java.time.LocalDate
+
+@Composable
+fun MainScreen(viewModel: StammbaumViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // Canvas viewport state
+    var scale by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset(180f, 320f)) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var hasInitializedCenter by remember { mutableStateOf(false) }
+
+    fun focusOnPerson(person: PersonEntity) {
+        if (canvasSize.width == 0 || canvasSize.height == 0) return
+        val targetScale = scale.coerceIn(0.8f, 1.25f)
+        val centerX = (person.posX + AutoLayoutEngine.CARD_WIDTH / 2f) * density.density
+        val centerY = (person.posY + AutoLayoutEngine.CARD_HEIGHT / 2f) * density.density
+        scale = targetScale
+        panOffset = Offset(
+            x = canvasSize.width / 2f - centerX * targetScale,
+            y = canvasSize.height / 2f - centerY * targetScale
+        )
+    }
+
+    fun fitToScreen() {
+        if (state.persons.isEmpty() || canvasSize.width == 0 || canvasSize.height == 0) return
+        val minX = state.persons.minOf { it.posX } * density.density
+        val maxX = (state.persons.maxOf { it.posX } + AutoLayoutEngine.CARD_WIDTH) * density.density
+        val minY = state.persons.minOf { it.posY } * density.density
+        val maxY = (state.persons.maxOf { it.posY } + AutoLayoutEngine.CARD_HEIGHT) * density.density
+
+        val contentW = (maxX - minX).coerceAtLeast(1f)
+        val contentH = (maxY - minY).coerceAtLeast(1f)
+        val padding = with(density) { 48.dp.toPx() }
+        val availW = (canvasSize.width - padding * 2).coerceAtLeast(100f)
+        val availH = (canvasSize.height - padding * 3).coerceAtLeast(100f)
+
+        val newScale = minOf(availW / contentW, availH / contentH, 1.2f).coerceIn(0.25f, 1.5f)
+        val centerX = (minX + maxX) / 2f
+        val centerY = (minY + maxY) / 2f
+        scale = newScale
+        panOffset = Offset(
+            x = canvasSize.width / 2f - centerX * newScale,
+            y = canvasSize.height / 2f - centerY * newScale
+        )
+    }
+
+    LaunchedEffect(state.persons.size, canvasSize) {
+        if (!hasInitializedCenter && state.persons.isNotEmpty() && canvasSize.width > 0) {
+            fitToScreen()
+            hasInitializedCenter = true
+        }
+    }
+
+    // Sheet & dialog states
+    var showEditor by remember { mutableStateOf(false) }
+    var editingPerson by remember { mutableStateOf<PersonEntity?>(null) }
+    var quickRelationContext by remember { mutableStateOf<QuickRelationContext?>(null) }
+    var linkExistingContext by remember { mutableStateOf<QuickRelationContext?>(null) }
+    var showMenu by remember { mutableStateOf(false) }
+    var pendingDeletePerson by remember { mutableStateOf<PersonEntity?>(null) }
+    var pendingImportUri by remember { mutableStateOf<android.net.Uri?>(null) }
+
+    // SAF Launchers for ZIP & GEDCOM
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                viewModel.exportZip(out)
+            }
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            if (state.persons.isEmpty()) {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    viewModel.importZip(input)
+                }
+            } else {
+                pendingImportUri = uri
+            }
+        }
+    }
+
+    val exportGedcomLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                viewModel.exportGedcom(out)
+            }
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding() * 0f)
+        ) {
+            // Infinite Zoom/Pan Canvas
+            FamilyTreeCanvas(
+                persons = state.persons,
+                relationships = state.relationships,
+                selectedPersonId = state.selectedPersonId,
+                scale = scale,
+                panOffset = panOffset,
+                onTransformChange = { newScale, newPan ->
+                    scale = newScale
+                    panOffset = newPan
+                },
+                onCanvasSizeChanged = { canvasSize = it },
+                onPersonClick = { person ->
+                    viewModel.selectPerson(person.id)
+                },
+                onPersonDragEnd = { personId, newX, newY ->
+                    viewModel.updatePersonCanvasPosition(personId, newX, newY)
+                },
+                portraitFileProvider = { viewModel.getPortraitFile(it) }
+            )
+
+            // Empty State Welcome Card
+            if (state.persons.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountTree,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Dein Stammbaum ist noch leer",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Starte mit der ersten Person oder stelle ein vorhandenes ZIP-Backup wieder her.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    editingPerson = null
+                                    quickRelationContext = null
+                                    showEditor = true
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Erste Person")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                                }
+                            ) {
+                                Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("ZIP-Import")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Google-style Search Bar + Menu
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Suchen",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (state.searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Person suchen (${state.persons.size})…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BasicTextField(
+                                value = state.searchQuery,
+                                onValueChange = { viewModel.updateSearchQuery(it) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (state.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { viewModel.updateSearchQuery("") },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Suche leeren")
+                            }
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Outlined.MoreVert, contentDescription = "Menü")
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Backup exportieren (.zip)") },
+                                    leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        exportZipLauncher.launch("stammbaum-${LocalDate.now()}.zip")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Backup importieren (.zip)") },
+                                    leadingIcon = { Icon(Icons.Outlined.Upload, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("GEDCOM exportieren (.ged)") },
+                                    leadingIcon = { Icon(Icons.Outlined.AccountTree, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        exportGedcomLauncher.launch("stammbaum-${LocalDate.now()}.ged")
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Design: Hell") },
+                                    leadingIcon = { Icon(Icons.Outlined.LightMode, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (state.themeMode == ThemeMode.LIGHT) Text("✓")
+                                    },
+                                    onClick = {
+                                        viewModel.setThemeMode(ThemeMode.LIGHT)
+                                        showMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Design: Dunkel") },
+                                    leadingIcon = { Icon(Icons.Outlined.DarkMode, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (state.themeMode == ThemeMode.DARK) Text("✓")
+                                    },
+                                    onClick = {
+                                        viewModel.setThemeMode(ThemeMode.DARK)
+                                        showMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Design: System") },
+                                    leadingIcon = { Icon(Icons.Outlined.SettingsBrightness, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (state.themeMode == ThemeMode.SYSTEM) Text("✓")
+                                    },
+                                    onClick = {
+                                        viewModel.setThemeMode(ThemeMode.SYSTEM)
+                                        showMenu = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Material You Farben") },
+                                    leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                                    trailingIcon = {
+                                        Switch(
+                                            checked = state.dynamicColor,
+                                            onCheckedChange = { viewModel.setDynamicColor(it) }
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.setDynamicColor(!state.dynamicColor)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Search results dropdown
+                if (state.searchResults.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 260.dp)
+                        ) {
+                            items(state.searchResults, key = { it.id }) { person ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.updateSearchQuery("")
+                                            viewModel.selectPerson(person.id)
+                                            focusOnPerson(person)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    PersonAvatar(
+                                        person = person,
+                                        portraitFile = viewModel.getPortraitFile(person.photoPath),
+                                        sizeDp = 36
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(person.fullName, style = MaterialTheme.typography.titleSmall)
+                                        if (person.displayLifeSpan.isNotEmpty()) {
+                                            Text(
+                                                person.displayLifeSpan,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom-right floating controls
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(16.dp)
+            ) {
+                if (state.persons.isNotEmpty()) {
+                    FilledTonalIconButton(onClick = { fitToScreen() }) {
+                        Icon(Icons.Outlined.CenterFocusStrong, contentDescription = "Alles einpassen")
+                    }
+                    FilledTonalIconButton(onClick = { viewModel.tidyLayout() }) {
+                        Icon(Icons.Outlined.AccountTree, contentDescription = "Stammbaum aufräumen")
+                    }
+                }
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingPerson = null
+                        quickRelationContext = null
+                        showEditor = true
+                    },
+                    icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                    text = { Text("Person") }
+                )
+            }
+        }
+    }
+
+    // Person Detail Sheet
+    val selectedPerson = state.selectedPerson
+    if (selectedPerson != null && !showEditor && linkExistingContext == null) {
+        val relations = remember(selectedPerson.id, state.persons, state.relationships) {
+            viewModel.resolveRelationsFor(selectedPerson.id)
+        }
+        PersonDetailSheet(
+            person = selectedPerson,
+            portraitFile = viewModel.getPortraitFile(selectedPerson.photoPath),
+            relations = relations,
+            onDismiss = { viewModel.selectPerson(null) },
+            onEditPerson = { person ->
+                editingPerson = person
+                quickRelationContext = null
+                showEditor = true
+            },
+            onDeletePerson = { person ->
+                pendingDeletePerson = person
+            },
+            onQuickAddNew = { kind ->
+                editingPerson = null
+                quickRelationContext = QuickRelationContext(selectedPerson, kind)
+                showEditor = true
+            },
+            onQuickLinkExisting = { kind ->
+                linkExistingContext = QuickRelationContext(selectedPerson, kind)
+            },
+            onSelectRelatedPerson = { other ->
+                viewModel.selectPerson(other.id)
+                focusOnPerson(other)
+            },
+            onDeleteRelationship = { relId ->
+                viewModel.deleteRelationship(relId)
+            }
+        )
+    }
+
+    // Person Editor Sheet (Create / Edit / Quick-Add)
+    if (showEditor) {
+        PersonEditorSheet(
+            existingPerson = editingPerson,
+            existingPortraitFile = viewModel.getPortraitFile(editingPerson?.photoPath),
+            relationContext = quickRelationContext,
+            onDismiss = {
+                showEditor = false
+                editingPerson = null
+                quickRelationContext = null
+            },
+            onSave = { first, last, birthName, gender, birthDate, deathDate, notes, uri, removePhoto, partSub, pcSub, extSub, customLabel ->
+                viewModel.savePersonAndOptionalRelation(
+                    existingPerson = editingPerson,
+                    firstName = first,
+                    lastName = last,
+                    birthName = birthName,
+                    gender = gender,
+                    birthDate = birthDate,
+                    deathDate = deathDate,
+                    notes = notes,
+                    pickedPhotoUri = uri,
+                    removeExistingPhoto = removePhoto,
+                    relationContext = quickRelationContext,
+                    partnershipSubType = partSub,
+                    parentChildSubType = pcSub,
+                    extendedSubType = extSub,
+                    customExtendedLabel = customLabel
+                )
+                showEditor = false
+                editingPerson = null
+                quickRelationContext = null
+            }
+        )
+    }
+
+    // Link Existing Person Sheet
+    val linkCtx = linkExistingContext
+    if (linkCtx != null) {
+        LinkExistingPersonSheet(
+            relationContext = linkCtx,
+            allPersons = state.persons,
+            portraitFileProvider = { viewModel.getPortraitFile(it) },
+            onDismiss = { linkExistingContext = null },
+            onSelectPerson = { target, partSub, pcSub, extSub, customLabel ->
+                viewModel.linkExistingPerson(
+                    anchorPersonId = linkCtx.anchorPerson.id,
+                    targetPersonId = target.id,
+                    kind = linkCtx.kind,
+                    partnershipSubType = partSub,
+                    parentChildSubType = pcSub,
+                    extendedSubType = extSub,
+                    customExtendedLabel = customLabel
+                )
+                linkExistingContext = null
+            }
+        )
+    }
+
+    // Delete Person Confirmation
+    val toDelete = pendingDeletePerson
+    if (toDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeletePerson = null },
+            title = { Text("${toDelete.fullName} löschen?") },
+            text = { Text("Die Person und alle zugehörigen Verknüpfungen werden dauerhaft entfernt.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deletePerson(toDelete)
+                        pendingDeletePerson = null
+                    }
+                ) {
+                    Text("Löschen", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePerson = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+    // ZIP Import Confirmation
+    val importUri = pendingImportUri
+    if (importUri != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("Backup wiederherstellen?") },
+            text = {
+                Text("Beim Import werden alle aktuell in der App gespeicherten Personen, Beziehungen und Bilder durch das Backup ersetzt.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        context.contentResolver.openInputStream(importUri)?.use { input ->
+                            viewModel.importZip(input)
+                        }
+                        pendingImportUri = null
+                    }
+                ) {
+                    Text("Wiederherstellen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+}
