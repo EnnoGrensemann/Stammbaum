@@ -28,11 +28,19 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Decode Release Keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > /tmp/stammbaum-release.jks
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PATH: /tmp/stammbaum-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
 
       - name: Prepare APK for download
-        run: cp app/build/outputs/apk/debug/app-debug.apk Stammbaum.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Stammbaum.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -43,19 +51,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.4
-          name: Stammbaum v1.1.4
+          tag_name: v1.1.5
+          name: Stammbaum v1.1.5
           body: |
-            Installierbare Android-APK für die **Stammbaum** App (v1.1.4).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.5).
+            - Fix: Einheitliche Release-Signatur (Keystore), damit zukünftige In-App-Updates ohne Konflikt direkt installiert werden können
             - Neues Design wie im Referenzbild: Runde Avatare mit vollständig lesbarem Namen darunter und sauberen 90°-Stammbaum-Linien (T-Verbindungen & Bus-Linien)
-            - Kreuzungsminimierendes Auto-Layout, sodass sich Linien nicht mehr überkreuzen
-            - Fix: Butterweiches, flüssiges Wischen und Pinch-Zoomen auf der Stammbaum-Karte (Geste bricht nicht mehr nach einem Schritt ab)
-            - Fix: ZIP-Export, ZIP-Import & GEDCOM-Export (Streams wurden vor dem Schreiben geschlossen)
-            - Fix: Update-Prüfung unterstützt jetzt private GitHub-Repositories (optionaler Update-Token im Menü) und meldet HTTP-404-Fehler klar
-            - Fix: Karten auf dem Stammbaum können nicht mehr einzeln verschoben werden
-            - App-interne Update-Funktion (prüft GitHub Releases, lädt neue APK & startet Installer)
-            - Zoom- & wischbare Mindmap-Canvas
-            - Schnelle Personen- & Beziehungsverknüpfung
-            - Light & Dark Mode (Material Design 3 / Material You)
-            - Vollständiger Backup-Export & -Import als `.zip` (inkl. Bilder) sowie GEDCOM-Export
+            - Kreuzungsminimierendes Auto-Layout
+            - Butterweiches Wischen & Pinch-Zoomen
+            - ZIP-Export/Import & GEDCOM-Export
           files: Stammbaum.apk
