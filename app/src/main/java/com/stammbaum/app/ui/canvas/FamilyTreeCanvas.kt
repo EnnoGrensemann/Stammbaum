@@ -253,10 +253,7 @@ fun FamilyTreeCanvas(
                     if (rel.type != RelationshipType.EXTENDED) return@filter false
                     val sameFirstDeg = firstDegComp[rel.fromPersonId] != null &&
                         firstDegComp[rel.fromPersonId] == firstDegComp[rel.toPersonId]
-                    if (sameFirstDeg) return@filter false
-                    showAllExtendedLines ||
-                        selectedPersonId == rel.fromPersonId ||
-                        selectedPersonId == rel.toPersonId
+                    !sameFirstDeg || showAllExtendedLines
                 }
 
                 // Orthogonal T-junction & bus-line routing
@@ -380,33 +377,39 @@ fun FamilyTreeCanvas(
                     val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
                     for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
                         val branchColor = branchColors[specIndex % branchColors.size]
-                        val isCrossMiniTree = spec.minChildTopY <= spec.stemY + 8f ||
-                            abs(spec.busMaxX - spec.busMinX) > cardWidthPx * 4f &&
-                            persons.any { other ->
-                                other !in spec.children &&
-                                    centerX(other) in (spec.busMinX + cardWidthPx * 0.4f)..(spec.busMaxX - cardWidthPx * 0.4f) &&
-                                    topY(other) < spec.minChildTopY + 10f &&
-                                    topY(other) + cardHeightPx > spec.stemY - 10f
-                            }
-
-                        if (isCrossMiniTree) {
-                            // Smooth curved bridge between separated mini-trees
+                        if (spec.minChildTopY <= spec.stemY + 8f) {
+                            // Parents are beside or below child mini-tree: draw clean straight orthogonal segments
                             for (child in spec.children) {
                                 val cx = centerX(child)
                                 val cy = topY(child)
-                                val ctrlOffset = maxOf(50.dp.toPx(), abs(cx - spec.stemX) * 0.25f)
-                                val path = Path().apply {
-                                    moveTo(spec.stemX, spec.stemY)
-                                    cubicTo(
-                                        spec.stemX, spec.stemY + ctrlOffset * 0.4f,
-                                        cx, cy - ctrlOffset * 0.6f,
-                                        cx, cy
-                                    )
-                                }
-                                drawPath(
-                                    path = path,
-                                    color = branchColor.copy(alpha = 0.78f),
-                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round, pathEffect = fineDash)
+                                val midX = (spec.stemX + cx) / 2f
+                                drawLine(
+                                    color = branchColor,
+                                    start = Offset(spec.stemX, spec.stemY),
+                                    end = Offset(midX, spec.stemY),
+                                    strokeWidth = strokeWidth,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = branchColor,
+                                    start = Offset(midX, spec.stemY),
+                                    end = Offset(midX, cy - 16.dp.toPx()),
+                                    strokeWidth = strokeWidth,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = branchColor,
+                                    start = Offset(midX, cy - 16.dp.toPx()),
+                                    end = Offset(cx, cy - 16.dp.toPx()),
+                                    strokeWidth = strokeWidth,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = branchColor,
+                                    start = Offset(cx, cy - 16.dp.toPx()),
+                                    end = Offset(cx, cy),
+                                    strokeWidth = strokeWidth,
+                                    cap = StrokeCap.Round
                                 )
                             }
                             continue

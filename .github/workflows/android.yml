@@ -51,10 +51,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.18
-          name: Stammbaum v1.1.18
+          tag_name: v1.1.19
+          name: Stammbaum v1.1.19
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.18).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.19).
+            - Fix: Verwandte 1. Grades (Eltern-Kind & Partner) werden jetzt immer als gerade Linien gezeichnet (auch zwischen getrennten Mini-Stammbäumen)
+            - Fix: Entfernte Beziehungen (2./3. Grades), für die kein direkterer Weg existiert, werden jetzt immer als Bogen angezeigt – auch ohne vorherige Auswahl einer Person
             - Neu: Stammbaum-Ansicht nutzt jetzt kompakte, sauber getrennte Mini-Stammbäume pro Familienzweig statt einer globalen Generations-Reihe – Paare bleiben direkt nebeneinander, Eltern direkt über ihren Kindern und Geschwister nah beieinander
             - Verbessert: Entfernte Beziehungen (z. B. Cousin/Tante) werden auf der Karte automatisch ausgeblendet, sobald bereits ein direkter Weg über Eltern/Kinder/Partner existiert; alle anderen Nebenlinien werden als geschwungene Bögen ohne Kreuzungen dargestellt
             - Verbessert: Stammbaum-Ansicht packt Familienzweige jetzt in kompakte 2D-Gruppen statt einer langen Reihe; Paare bleiben immer direkt nebeneinander
