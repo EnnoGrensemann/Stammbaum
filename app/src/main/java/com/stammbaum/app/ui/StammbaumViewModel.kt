@@ -102,7 +102,31 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
     private val app = application as StammbaumApp
     private val repo = app.repository
     private val prefs = app.themePreferences
+    private val cloudSync = app.cloudSyncManager
     private val updateManager = AppUpdateManager(app)
+
+    val cloudSyncState = cloudSync.state
+
+    fun signInCloud(activity: android.app.Activity) {
+        cloudSync.signIn(activity) { res ->
+            viewModelScope.launch {
+                res.onSuccess { email ->
+                    _messages.emit("Cloud-Sync aktiv ($email)")
+                }.onFailure { e ->
+                    _messages.emit("Cloud-Anmeldung fehlgeschlagen: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun signOutCloud() {
+        cloudSync.signOut()
+        viewModelScope.launch { _messages.emit("Von Cloud-Sync abgemeldet") }
+    }
+
+    fun syncCloudNow() {
+        cloudSync.syncNow()
+    }
 
     private val _selectedPersonId = MutableStateFlow<String?>(null)
     private val _searchQuery = MutableStateFlow("")

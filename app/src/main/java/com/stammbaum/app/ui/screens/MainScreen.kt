@@ -85,6 +85,7 @@ import com.stammbaum.app.data.model.ThemeMode
 import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.domain.MindmapEdge
 import com.stammbaum.app.domain.MindmapLayoutEngine
+import androidx.compose.material.icons.outlined.Cloud
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.StammbaumViewModel
 import com.stammbaum.app.ui.UpdateUiState
@@ -99,6 +100,8 @@ import java.time.LocalDate
 fun MainScreen(viewModel: StammbaumViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    var showCloudDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -503,6 +506,19 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                     }
                                 )
                                 HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (cloudSyncState.isSignedIn) "Cloud-Sync (${cloudSyncState.email ?: "aktiv"})"
+                                            else "Cloud-Sync & Web-App"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.Cloud, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showCloudDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Nach Updates suchen (v${BuildConfig.VERSION_NAME})") },
                                     leadingIcon = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
@@ -1121,5 +1137,81 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 }
             )
         }
+    }
+
+    if (showCloudDialog) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        AlertDialog(
+            onDismissRequest = { showCloudDialog = false },
+            title = { Text("Cloud-Sync & Web-App") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (cloudSyncState.isSignedIn) {
+                        Text(
+                            text = "Angemeldet als ${cloudSyncState.email ?: "Google-Konto"}. Änderungen zwischen App und Browser werden automatisch synchronisiert.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        Text(
+                            text = "Melde dich mit deinem Google-Konto an, um deinen Stammbaum in Echtzeit mit der Web-App zu synchronisieren.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    cloudSyncState.lastSyncMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(cloudSyncState.webAppUrl))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Web-Link kopieren")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(cloudSyncState.webAppUrl)
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Im Browser öffnen")
+                    }
+                }
+            },
+            confirmButton = {
+                if (cloudSyncState.isSignedIn) {
+                    Button(onClick = { viewModel.syncCloudNow() }) {
+                        Text(if (cloudSyncState.isSyncing) "Synchronisiert…" else "Jetzt syncen")
+                    }
+                } else {
+                    Button(onClick = {
+                        (context as? android.app.Activity)?.let { viewModel.signInCloud(it) }
+                    }) {
+                        Text("Mit Google anmelden")
+                    }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (cloudSyncState.isSignedIn) {
+                        TextButton(onClick = { viewModel.signOutCloud() }) {
+                            Text("Abmelden")
+                        }
+                    }
+                    TextButton(onClick = { showCloudDialog = false }) {
+                        Text("Schließen")
+                    }
+                }
+            }
+        )
     }
 }

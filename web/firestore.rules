@@ -1,0 +1,157 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - familyMembers/{email}: { email: string (<=200), role: 'admin'|'editor'|'viewer', displayName?: string (<=120), addedAt: number (immutable), addedByUid: string }
+// - persons/{personId}: { id: string (<=100), firstName: string (<=120), lastName: string (<=120), birthName?: string|null (<=120), gender: 'FEMALE'|'MALE'|'DIVERSE'|'UNSPECIFIED', birthDate?: map|null, deathDate?: map|null, notes?: string|null (<=2000), hasPhoto?: bool, updatedAt: number, updatedByUid: string (<=128) }
+// - relationships/{relationshipId}: { id: string (<=100), fromPersonId: string (<=100), toPersonId: string (<=100), type: 'PARENT_CHILD'|'PARTNERSHIP'|'EXTENDED', subType?: string|null (<=60), customLabel?: string|null (<=120), startDate?: map|null, endDate?: map|null, createdAt: number (immutable), updatedByUid: string (<=128) }
+// - portraits/{personId}: { personId: string (<=100), dataUrl: string (<=700000), updatedAt: number, updatedByUid: string (<=128) }
+//
+// Access Matrix:
+// - familyMembers: get = admin or self (verified lowercase email); list/create/update/delete = admin only
+// - persons, relationships, portraits: get/list = verified familyMember (admin/editor/viewer); create/update/delete = verified editor/admin
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function memberDoc() {
+      return get(/databases/$(database)/documents/familyMembers/$(userEmailLower()));
+    }
+
+    function memberExists() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/familyMembers/$(userEmailLower()));
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail()
+        && (
+          userEmailLower() == "egrensemann@gmail.com"
+          || (memberExists() && memberDoc().data.role == "admin")
+        );
+    }
+
+    function isEditor() {
+      return isAdmin()
+        || (memberExists() && memberDoc().data.role in ["admin", "editor"]);
+    }
+
+    function isFamilyMember() {
+      return isEditor()
+        || (memberExists() && memberDoc().data.role in ["admin", "editor", "viewer"]);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 200
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidOptionalDate(d) {
+      return d == null || (
+        d is map
+        && d.keys().hasOnly(["day", "month", "year", "isApproximate"])
+        && (!("day" in d) || d.day == null || (d.day is int && d.day >= 1 && d.day <= 31))
+        && (!("month" in d) || d.month == null || (d.month is int && d.month >= 1 && d.month <= 12))
+        && (!("year" in d) || d.year == null || (d.year is int && d.year >= 0 && d.year <= 9999))
+        && (!("isApproximate" in d) || d.isApproximate == null || d.isApproximate is bool)
+      );
+    }
+
+    function isValidFamilyMember(data, docEmail) {
+      return data.keys().hasAll(["email", "role", "addedAt", "addedByUid"])
+        && data.keys().hasOnly(["email", "role", "displayName", "addedAt", "addedByUid"])
+        && isValidEmail(data.email)
+        && data.email == docEmail
+        && data.role in ["admin", "editor", "viewer"]
+        && (!("displayName" in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 120))
+        && data.addedAt is number
+        && data.addedByUid is string
+        && data.addedByUid == request.auth.uid;
+    }
+
+    function isValidPerson(data, personId) {
+      return data.keys().hasAll(["id", "firstName", "lastName", "gender", "updatedAt", "updatedByUid"])
+        && data.keys().hasOnly(["id", "firstName", "lastName", "birthName", "gender", "birthDate", "deathDate", "notes", "hasPhoto", "updatedAt", "updatedByUid"])
+        && data.id is string && data.id == personId && data.id.size() <= 100
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 120
+        && data.lastName is string && data.lastName.size() <= 120
+        && (!("birthName" in data) || data.birthName == null || (data.birthName is string && data.birthName.size() <= 120))
+        && data.gender in ["FEMALE", "MALE", "DIVERSE", "UNSPECIFIED"]
+        && (!("birthDate" in data) || isValidOptionalDate(data.birthDate))
+        && (!("deathDate" in data) || isValidOptionalDate(data.deathDate))
+        && (!("notes" in data) || data.notes == null || (data.notes is string && data.notes.size() <= 2000))
+        && (!("hasPhoto" in data) || data.hasPhoto is bool)
+        && data.updatedAt is number
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidRelationship(data, relId) {
+      return data.keys().hasAll(["id", "fromPersonId", "toPersonId", "type", "createdAt", "updatedByUid"])
+        && data.keys().hasOnly(["id", "fromPersonId", "toPersonId", "type", "subType", "customLabel", "startDate", "endDate", "createdAt", "updatedByUid"])
+        && data.id is string && data.id == relId && data.id.size() <= 100
+        && data.fromPersonId is string && data.fromPersonId.size() >= 1 && data.fromPersonId.size() <= 100
+        && data.toPersonId is string && data.toPersonId.size() >= 1 && data.toPersonId.size() <= 100
+        && data.fromPersonId != data.toPersonId
+        && data.type in ["PARENT_CHILD", "PARTNERSHIP", "EXTENDED"]
+        && (!("subType" in data) || data.subType == null || (data.subType is string && data.subType.size() <= 60))
+        && (!("customLabel" in data) || data.customLabel == null || (data.customLabel is string && data.customLabel.size() <= 120))
+        && (!("startDate" in data) || isValidOptionalDate(data.startDate))
+        && (!("endDate" in data) || isValidOptionalDate(data.endDate))
+        && data.createdAt is number
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidPortrait(data, personId) {
+      return data.keys().hasAll(["personId", "dataUrl", "updatedAt", "updatedByUid"])
+        && data.keys().hasOnly(["personId", "dataUrl", "updatedAt", "updatedByUid"])
+        && data.personId is string && data.personId == personId && data.personId.size() <= 100
+        && data.dataUrl is string && data.dataUrl.size() <= 700000 && data.dataUrl.matches("^data:image/.*")
+        && data.updatedAt is number
+        && data.updatedByUid is string && data.updatedByUid == request.auth.uid;
+    }
+
+    match /familyMembers/{email} {
+      allow get: if isAdmin() || (hasVerifiedEmail() && userEmailLower() == email);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidFamilyMember(request.resource.data, email);
+      allow update: if isAdmin()
+        && isValidFamilyMember(request.resource.data, email)
+        && request.resource.data.addedAt == resource.data.addedAt;
+      allow delete: if isAdmin() && email != "egrensemann@gmail.com";
+    }
+
+    match /persons/{personId} {
+      allow get, list: if isFamilyMember();
+      allow create, update: if isEditor() && isValidPerson(request.resource.data, personId);
+      allow delete: if isEditor();
+    }
+
+    match /relationships/{relationshipId} {
+      allow get, list: if isFamilyMember();
+      allow create: if isEditor() && isValidRelationship(request.resource.data, relationshipId);
+      allow update: if isEditor()
+        && isValidRelationship(request.resource.data, relationshipId)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isEditor();
+    }
+
+    match /portraits/{personId} {
+      allow get, list: if isFamilyMember();
+      allow create, update: if isEditor() && isValidPortrait(request.resource.data, personId);
+      allow delete: if isEditor();
+    }
+  }
+}

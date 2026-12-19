@@ -14,8 +14,8 @@ android {
         applicationId = "com.stammbaum.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 21
-        versionName = (project.findProperty("appVersionName") as String?) ?: "1.1.19"
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 22
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.1.20"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -85,6 +85,11 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth.ktx)
+    implementation(libs.firebase.firestore.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.truth)

@@ -1,0 +1,80 @@
+{
+  "entities": {
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Authorized family member with role-based access (admin, editor, viewer)",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "pattern": "^(admin|editor|viewer)$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "addedAt": { "type": "number" },
+        "addedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["email", "role", "addedAt", "addedByUid"]
+    },
+    "Person": {
+      "title": "Person",
+      "description": "A person in the family tree",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "firstName": { "type": "string", "maxLength": 120 },
+        "lastName": { "type": "string", "maxLength": 120 },
+        "birthName": { "type": "string", "maxLength": 120 },
+        "gender": { "type": "string", "pattern": "^(FEMALE|MALE|DIVERSE|UNSPECIFIED)$" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "hasPhoto": { "type": "boolean" },
+        "updatedAt": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "firstName", "lastName", "gender", "updatedAt", "updatedByUid"]
+    },
+    "Relationship": {
+      "title": "Relationship",
+      "description": "A relationship edge between two persons",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "fromPersonId": { "type": "string", "maxLength": 100 },
+        "toPersonId": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "pattern": "^(PARENT_CHILD|PARTNERSHIP|EXTENDED)$" },
+        "subType": { "type": "string", "maxLength": 60 },
+        "customLabel": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "fromPersonId", "toPersonId", "type", "createdAt", "updatedByUid"]
+    },
+    "Portrait": {
+      "title": "Portrait",
+      "description": "Compressed circular portrait image data URL for a person",
+      "type": "object",
+      "properties": {
+        "personId": { "type": "string", "maxLength": 100 },
+        "dataUrl": { "type": "string", "maxLength": 700000 },
+        "updatedAt": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["personId", "dataUrl", "updatedAt", "updatedByUid"]
+    }
+  },
+  "firestore": {
+    "/familyMembers/{email}": {
+      "schema": "FamilyMember",
+      "description": "Role-based access control list keyed by lowercase email"
+    },
+    "/persons/{personId}": {
+      "schema": "Person",
+      "description": "All family tree persons"
+    },
+    "/relationships/{relationshipId}": {
+      "schema": "Relationship",
+      "description": "All relationships between persons"
+    },
+    "/portraits/{personId}": {
+      "schema": "Portrait",
+      "description": "Portrait images keyed by personId"
+    }
+  }
+}
