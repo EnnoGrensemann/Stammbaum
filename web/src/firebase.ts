@@ -9,7 +9,14 @@ if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
   window.location.replace(u.toString());
 }
 
-const app = initializeApp(firebaseConfig);
+const effectiveConfig =
+  typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1'
+    ? { ...firebaseConfig, authDomain: window.location.host }
+    : firebaseConfig;
+
+const app = initializeApp(effectiveConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const googleProvider = new GoogleAuthProvider();
