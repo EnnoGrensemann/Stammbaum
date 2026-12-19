@@ -119,4 +119,29 @@ class MindmapLayoutEngineTest {
         assertThat(net.edges.all { it.typeLabel.isNotBlank() }).isTrue()
         assertThat(net.edges.all { it.relationshipId != null }).isTrue()
     }
+
+    @Test
+    fun redundantExtendedEdgeIsHiddenWhenFirstDegreePathExists() {
+        val p1 = PersonEntity(id = "p1", firstName = "Parent", lastName = "A")
+        val c1 = PersonEntity(id = "c1", firstName = "Child1", lastName = "A")
+        val c2 = PersonEntity(id = "c2", firstName = "Child2", lastName = "A")
+        val ext = PersonEntity(id = "ext", firstName = "Cousin", lastName = "B")
+
+        val rels = listOf(
+            RelationshipEntity(fromPersonId = "p1", toPersonId = "c1", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "p1", toPersonId = "c2", type = RelationshipType.PARENT_CHILD),
+            // Redundant EXTENDED link between c1 and c2 (already connected via p1)
+            RelationshipEntity(fromPersonId = "c1", toPersonId = "c2", type = RelationshipType.EXTENDED, subType = "SIBLING"),
+            // True EXTENDED link to ext (no 1st-degree path)
+            RelationshipEntity(fromPersonId = "c2", toPersonId = "ext", type = RelationshipType.EXTENDED, subType = "COUSIN")
+        )
+
+        val net = MindmapLayoutEngine.compute(CanvasViewMode.MINDMAP_NETWORK, null, listOf(p1, c1, c2, ext), rels)
+        assertThat(net.edges.none {
+            (it.fromId == "c1" && it.toId == "c2") || (it.fromId == "c2" && it.toId == "c1")
+        }).isTrue()
+        assertThat(net.edges.any {
+            (it.fromId == "c2" && it.toId == "ext") || (it.fromId == "ext" && it.toId == "c2")
+        }).isTrue()
+    }
 }

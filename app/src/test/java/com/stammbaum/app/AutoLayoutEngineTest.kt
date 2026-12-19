@@ -220,12 +220,24 @@ class AutoLayoutEngineTest {
         val christianJrX = laidOut.getValue("christianJr").posX
         assertThat(christianJrX).isGreaterThan(amkeX)
 
-        // 3. Tomke must be centered between Claudia and Folker (not shifted left of Claudia)
-        val claudiaX = laidOut.getValue("claudia").posX
-        val folkerX = laidOut.getValue("folker").posX
-        val tomkeX = laidOut.getValue("tomke").posX
-        assertThat(tomkeX).isAtLeast(minOf(claudiaX, folkerX) - 10f)
-        assertThat(tomkeX).isAtMost(maxOf(claudiaX, folkerX) + 10f)
+        // 3. Couples (Tomke & Enno, Claudia & Folker) stay side-by-side and no cards overlap
+        val tomkePos = laidOut.getValue("tomke")
+        val ennoPos = laidOut.getValue("enno")
+        val claudiaPos = laidOut.getValue("claudia")
+        val folkerPos = laidOut.getValue("folker")
+        assertThat(tomkePos.posY).isEqualTo(ennoPos.posY)
+        assertThat(abs(tomkePos.posX - ennoPos.posX)).isAtMost(AutoLayoutEngine.CARD_WIDTH + AutoLayoutEngine.PARTNER_GAP + 2f)
+        assertThat(claudiaPos.posY).isEqualTo(folkerPos.posY)
+        assertThat(abs(claudiaPos.posX - folkerPos.posX)).isAtMost(AutoLayoutEngine.CARD_WIDTH + AutoLayoutEngine.PARTNER_GAP + 2f)
+
+        val all = laidOut.values.toList()
+        for (i in all.indices) {
+            for (j in i + 1 until all.size) {
+                val dx = abs(all[i].posX - all[j].posX)
+                val dy = abs(all[i].posY - all[j].posY)
+                assertThat(dx >= AutoLayoutEngine.CARD_WIDTH || dy >= AutoLayoutEngine.CARD_HEIGHT).isTrue()
+            }
+        }
     }
 
     @Test

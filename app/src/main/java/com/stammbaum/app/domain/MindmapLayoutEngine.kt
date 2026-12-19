@@ -244,11 +244,18 @@ object MindmapLayoutEngine {
         }
 
         val personMap = persons.associateBy { it.id }
+        val firstDegComp = AutoLayoutEngine.computeFirstDegreeComponents(persons, relationships)
         val positioned = persons.mapIndexed { idx, p ->
             p.copy(posX = xs[idx], posY = ys[idx])
         }
         val edges = relationships.mapNotNull { rel ->
             if (rel.fromPersonId in indexById && rel.toPersonId in indexById) {
+                if (rel.type == RelationshipType.EXTENDED &&
+                    firstDegComp[rel.fromPersonId] != null &&
+                    firstDegComp[rel.fromPersonId] == firstDegComp[rel.toPersonId]
+                ) {
+                    return@mapNotNull null
+                }
                 MindmapEdge(
                     fromId = rel.fromPersonId,
                     toId = rel.toPersonId,
@@ -283,8 +290,15 @@ object MindmapLayoutEngine {
             )
         }
         val personMap = persons.associateBy { it.id }
+        val firstDegComp = AutoLayoutEngine.computeFirstDegreeComponents(persons, relationships)
         val edges = relationships.mapNotNull { rel ->
             if (rel.fromPersonId in personMap && rel.toPersonId in personMap) {
+                if (rel.type == RelationshipType.EXTENDED &&
+                    firstDegComp[rel.fromPersonId] != null &&
+                    firstDegComp[rel.fromPersonId] == firstDegComp[rel.toPersonId]
+                ) {
+                    return@mapNotNull null
+                }
                 MindmapEdge(
                     fromId = rel.fromPersonId,
                     toId = rel.toPersonId,

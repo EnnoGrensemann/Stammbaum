@@ -246,11 +246,17 @@ fun FamilyTreeCanvas(
             val personMap = persons.associateBy { it.id }
 
             if (viewMode == CanvasViewMode.TREE) {
+                val firstDegComp = remember(persons, relationships) {
+                    AutoLayoutEngine.computeFirstDegreeComponents(persons, relationships)
+                }
                 val visibleExtended = relationships.filter { rel ->
-                    rel.type == RelationshipType.EXTENDED &&
-                        (showAllExtendedLines ||
-                            selectedPersonId == rel.fromPersonId ||
-                            selectedPersonId == rel.toPersonId)
+                    if (rel.type != RelationshipType.EXTENDED) return@filter false
+                    val sameFirstDeg = firstDegComp[rel.fromPersonId] != null &&
+                        firstDegComp[rel.fromPersonId] == firstDegComp[rel.toPersonId]
+                    if (sameFirstDeg) return@filter false
+                    showAllExtendedLines ||
+                        selectedPersonId == rel.fromPersonId ||
+                        selectedPersonId == rel.toPersonId
                 }
 
                 // Orthogonal T-junction & bus-line routing
@@ -373,6 +379,39 @@ fun FamilyTreeCanvas(
                     val haloWidth = 6.dp.toPx()
                     val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
                     for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
+                        val branchColor = branchColors[specIndex % branchColors.size]
+                        val isCrossMiniTree = spec.minChildTopY <= spec.stemY + 8f ||
+                            abs(spec.busMaxX - spec.busMinX) > cardWidthPx * 4f &&
+                            persons.any { other ->
+                                other !in spec.children &&
+                                    centerX(other) in (spec.busMinX + cardWidthPx * 0.4f)..(spec.busMaxX - cardWidthPx * 0.4f) &&
+                                    topY(other) < spec.minChildTopY + 10f &&
+                                    topY(other) + cardHeightPx > spec.stemY - 10f
+                            }
+
+                        if (isCrossMiniTree) {
+                            // Smooth curved bridge between separated mini-trees
+                            for (child in spec.children) {
+                                val cx = centerX(child)
+                                val cy = topY(child)
+                                val ctrlOffset = maxOf(50.dp.toPx(), abs(cx - spec.stemX) * 0.25f)
+                                val path = Path().apply {
+                                    moveTo(spec.stemX, spec.stemY)
+                                    cubicTo(
+                                        spec.stemX, spec.stemY + ctrlOffset * 0.4f,
+                                        cx, cy - ctrlOffset * 0.6f,
+                                        cx, cy
+                                    )
+                                }
+                                drawPath(
+                                    path = path,
+                                    color = branchColor.copy(alpha = 0.78f),
+                                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round, pathEffect = fineDash)
+                                )
+                            }
+                            continue
+                        }
+
                         val bandKey = (spec.minChildTopY / 20f).roundToInt()
                         var lane = 0
                         while (true) {
@@ -391,7 +430,6 @@ fun FamilyTreeCanvas(
                         val minBusY = spec.stemY + 10.dp.toPx()
                         val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
                         val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
-                        val branchColor = branchColors[specIndex % branchColors.size]
 
                         if (abs(spec.busMaxX - spec.busMinX) > 1f) {
                             drawLine(
