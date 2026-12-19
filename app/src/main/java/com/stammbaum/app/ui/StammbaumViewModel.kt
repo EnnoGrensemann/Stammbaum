@@ -389,19 +389,45 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         extendedSubType: ExtendedSubType = ExtendedSubType.AUNT_UNCLE,
         customExtendedLabel: String? = null
     ) {
-        if (anchorPersonId == targetPersonId) return
+        linkExistingPersons(
+            anchorPersonId = anchorPersonId,
+            targetPersonIds = listOf(targetPersonId),
+            kind = kind,
+            partnershipSubType = partnershipSubType,
+            parentChildSubType = parentChildSubType,
+            extendedSubType = extendedSubType,
+            customExtendedLabel = customExtendedLabel
+        )
+    }
+
+    fun linkExistingPersons(
+        anchorPersonId: String,
+        targetPersonIds: List<String>,
+        kind: QuickRelationKind,
+        partnershipSubType: PartnershipSubType = PartnershipSubType.MARRIED,
+        parentChildSubType: ParentChildSubType = ParentChildSubType.BIOLOGICAL,
+        extendedSubType: ExtendedSubType = ExtendedSubType.AUNT_UNCLE,
+        customExtendedLabel: String? = null
+    ) {
+        val validIds = targetPersonIds.distinct().filter { it != anchorPersonId }
+        if (validIds.isEmpty()) return
         viewModelScope.launch {
-            createRelationshipInternal(
-                anchorId = anchorPersonId,
-                otherId = targetPersonId,
-                kind = kind,
-                partnershipSubType = partnershipSubType,
-                parentChildSubType = parentChildSubType,
-                extendedSubType = extendedSubType,
-                customExtendedLabel = customExtendedLabel
-            )
+            for (targetId in validIds) {
+                createRelationshipInternal(
+                    anchorId = anchorPersonId,
+                    otherId = targetId,
+                    kind = kind,
+                    partnershipSubType = partnershipSubType,
+                    parentChildSubType = parentChildSubType,
+                    extendedSubType = extendedSubType,
+                    customExtendedLabel = customExtendedLabel
+                )
+            }
             repo.recomputeAndSaveLayout()
-            _messages.emit("Beziehung verknüpft")
+            _messages.emit(
+                if (validIds.size == 1) "Beziehung verknüpft"
+                else "${validIds.size} Beziehungen verknüpft"
+            )
         }
     }
 

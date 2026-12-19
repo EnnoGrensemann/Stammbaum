@@ -51,10 +51,11 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.21
-          name: Stammbaum v1.1.21
+          tag_name: v1.1.22
+          name: Stammbaum v1.1.22
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.21).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.22).
+            - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
             - Fix: Cloud-Anmeldung in der Android-App läuft jetzt zuverlässig über die Web-Auth-Brücke (kein SHA-1-Zertifikatsfehler mehr)
             - Neu: Echtzeit-Cloud-Sync mit der neuen Stammbaum Web-App (über Menü → „Cloud-Sync & Web-App“ mit Google anmelden)
             - Neu: Echtzeit-Cloud-Sync mit der neuen Stammbaum Web-App (über Menü → „Cloud-Sync & Web-App“ mit Google anmelden)

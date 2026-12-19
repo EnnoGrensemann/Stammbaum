@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +52,8 @@ fun LinkExistingPersonSheet(
     allRelationships: List<RelationshipEntity>,
     portraitFileProvider: (String?) -> File?,
     onDismiss: () -> Unit,
-    onSelectPerson: (
-        targetPerson: PersonEntity,
+    onSelectPersons: (
+        targetPersons: List<PersonEntity>,
         partnershipSubType: PartnershipSubType,
         parentChildSubType: ParentChildSubType,
         extendedSubType: ExtendedSubType,
@@ -60,6 +62,7 @@ fun LinkExistingPersonSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var partnershipSubType by remember {
         mutableStateOf(
@@ -99,6 +102,10 @@ fun LinkExistingPersonSheet(
             }
     }
 
+    fun toggleSelection(personId: String) {
+        selectedIds = if (personId in selectedIds) selectedIds - personId else selectedIds + personId
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -131,7 +138,7 @@ fun LinkExistingPersonSheet(
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                placeholder = { Text("Vorhandene Person suchen…") },
+                placeholder = { Text("Vorhandene Personen suchen…") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -140,7 +147,7 @@ fun LinkExistingPersonSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 320.dp)
             ) {
                 if (suggestions.isNotEmpty()) {
                     item {
@@ -157,15 +164,8 @@ fun LinkExistingPersonSheet(
                             badgeText = sug.reason,
                             portraitFile = portraitFileProvider(sug.person.photoPath),
                             highlighted = true,
-                            onClick = {
-                                onSelectPerson(
-                                    sug.person,
-                                    partnershipSubType,
-                                    parentChildSubType,
-                                    extendedSubType,
-                                    customExtendedLabel
-                                )
-                            }
+                            isSelected = sug.person.id in selectedIds,
+                            onClick = { toggleSelection(sug.person.id) }
                         )
                     }
                 }
@@ -185,15 +185,8 @@ fun LinkExistingPersonSheet(
                             badgeText = null,
                             portraitFile = portraitFileProvider(person.photoPath),
                             highlighted = false,
-                            onClick = {
-                                onSelectPerson(
-                                    person,
-                                    partnershipSubType,
-                                    parentChildSubType,
-                                    extendedSubType,
-                                    customExtendedLabel
-                                )
-                            }
+                            isSelected = person.id in selectedIds,
+                            onClick = { toggleSelection(person.id) }
                         )
                     }
                 }
@@ -209,6 +202,29 @@ fun LinkExistingPersonSheet(
                     }
                 }
             }
+
+            Button(
+                onClick = {
+                    val chosen = allPersons.filter { it.id in selectedIds }
+                    onSelectPersons(
+                        chosen,
+                        partnershipSubType,
+                        parentChildSubType,
+                        extendedSubType,
+                        customExtendedLabel
+                    )
+                },
+                enabled = selectedIds.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    when (selectedIds.size) {
+                        0 -> "Personen auswählen"
+                        1 -> "1 Person verknüpfen"
+                        else -> "${selectedIds.size} Personen verknüpfen"
+                    }
+                )
+            }
         }
     }
 }
@@ -219,14 +235,15 @@ private fun CandidateRow(
     badgeText: String?,
     portraitFile: File?,
     highlighted: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            highlighted -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -258,6 +275,10 @@ private fun CandidateRow(
                     )
                 }
             }
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = null
+            )
         }
     }
 }

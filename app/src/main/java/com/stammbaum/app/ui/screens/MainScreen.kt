@@ -914,10 +914,10 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             allRelationships = state.relationships,
             portraitFileProvider = { viewModel.getPortraitFile(it) },
             onDismiss = { linkExistingContext = null },
-            onSelectPerson = { target, partSub, pcSub, extSub, customLabel ->
-                viewModel.linkExistingPerson(
+            onSelectPersons = { targets, partSub, pcSub, extSub, customLabel ->
+                viewModel.linkExistingPersons(
                     anchorPersonId = linkCtx.anchorPerson.id,
-                    targetPersonId = target.id,
+                    targetPersonIds = targets.map { it.id },
                     kind = linkCtx.kind,
                     partnershipSubType = partSub,
                     parentChildSubType = pcSub,

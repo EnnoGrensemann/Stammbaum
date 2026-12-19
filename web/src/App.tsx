@@ -647,6 +647,28 @@ export default function App() {
             setPathStartId(id);
             setPathEndId(null);
           }}
+          onLinkMultiple={async (targetIds, type, subType, asParentOfExisting) => {
+            if (!user) return;
+            const now = Date.now();
+            await Promise.all(
+              targetIds.map((targetId) => {
+                const relId = crypto.randomUUID();
+                const fromId =
+                  type === 'PARENT_CHILD' && !asParentOfExisting ? targetId : selectedPerson.id;
+                const toId =
+                  type === 'PARENT_CHILD' && !asParentOfExisting ? selectedPerson.id : targetId;
+                return setDoc(doc(db, 'relationships', relId), {
+                  id: relId,
+                  fromPersonId: fromId,
+                  toPersonId: toId,
+                  type,
+                  subType: subType ?? null,
+                  createdAt: now,
+                  updatedByUid: user.uid,
+                });
+              })
+            );
+          }}
         />
       )}
 
