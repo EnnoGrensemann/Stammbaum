@@ -102,4 +102,21 @@ class MindmapLayoutEngineTest {
         assertThat(byId.getValue("enno").posX).isGreaterThan(byId.getValue("christa").posX)
         assertThat(result.edges).isNotEmpty()
     }
+
+    @Test
+    fun findShortestPathFindsShortestChainBetweenTwoPersons() {
+        val (_, rels) = sampleFamily()
+        val path = MindmapLayoutEngine.findShortestPath("tomke", "alger", rels)
+        assertThat(path).isNotNull()
+        assertThat(path!!.nodeIds).containsExactly("tomke", "enno", "christoph", "alger").inOrder()
+        assertThat(path.edgePairs).contains("enno" to "christoph")
+    }
+
+    @Test
+    fun edgesContainReadableTypeLabels() {
+        val (persons, rels) = sampleFamily()
+        val net = MindmapLayoutEngine.compute(CanvasViewMode.MINDMAP_NETWORK, null, persons, rels)
+        assertThat(net.edges.all { it.typeLabel.isNotBlank() }).isTrue()
+        assertThat(net.edges.all { it.relationshipId != null }).isTrue()
+    }
 }

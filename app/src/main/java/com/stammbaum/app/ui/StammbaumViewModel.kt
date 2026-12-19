@@ -63,7 +63,10 @@ data class QuickRelationContext(
 private data class CanvasViewPrefs(
     val viewMode: CanvasViewMode = CanvasViewMode.TREE,
     val focusPersonId: String? = null,
-    val showAllExtendedLines: Boolean = false
+    val showAllExtendedLines: Boolean = false,
+    val pathModeActive: Boolean = false,
+    val pathStartId: String? = null,
+    val pathEndId: String? = null
 )
 
 data class StammbaumUiState(
@@ -76,7 +79,10 @@ data class StammbaumUiState(
     val githubToken: String = "",
     val viewMode: CanvasViewMode = CanvasViewMode.TREE,
     val focusPersonId: String? = null,
-    val showAllExtendedLines: Boolean = false
+    val showAllExtendedLines: Boolean = false,
+    val pathModeActive: Boolean = false,
+    val pathStartId: String? = null,
+    val pathEndId: String? = null
 ) {
     val selectedPerson: PersonEntity?
         get() = persons.firstOrNull { it.id == selectedPersonId }
@@ -134,7 +140,10 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             githubToken = values[6] as String,
             viewMode = canvasPrefs.viewMode,
             focusPersonId = canvasPrefs.focusPersonId,
-            showAllExtendedLines = canvasPrefs.showAllExtendedLines
+            showAllExtendedLines = canvasPrefs.showAllExtendedLines,
+            pathModeActive = canvasPrefs.pathModeActive,
+            pathStartId = canvasPrefs.pathStartId,
+            pathEndId = canvasPrefs.pathEndId
         )
     }.stateIn(
         scope = viewModelScope,
@@ -157,7 +166,10 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             ?: uiState.value.persons.firstOrNull()?.id
         _canvasPrefs.value = _canvasPrefs.value.copy(
             viewMode = mode,
-            focusPersonId = currentFocus
+            focusPersonId = currentFocus,
+            pathModeActive = if (mode == CanvasViewMode.TREE) false else _canvasPrefs.value.pathModeActive,
+            pathStartId = if (mode == CanvasViewMode.TREE) null else _canvasPrefs.value.pathStartId,
+            pathEndId = if (mode == CanvasViewMode.TREE) null else _canvasPrefs.value.pathEndId
         )
     }
 
@@ -171,6 +183,52 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setShowAllExtendedLines(show: Boolean) {
         _canvasPrefs.value = _canvasPrefs.value.copy(showAllExtendedLines = show)
+    }
+
+    fun togglePathMode() {
+        val cur = _canvasPrefs.value
+        if (cur.pathModeActive) {
+            clearPath()
+        } else {
+            _selectedPersonId.value = null
+            _canvasPrefs.value = cur.copy(
+                pathModeActive = true,
+                pathStartId = null,
+                pathEndId = null
+            )
+        }
+    }
+
+    fun startPathFrom(personId: String) {
+        _selectedPersonId.value = null
+        val cur = _canvasPrefs.value
+        val targetMode = if (cur.viewMode == CanvasViewMode.TREE) CanvasViewMode.MINDMAP_NETWORK else cur.viewMode
+        _canvasPrefs.value = cur.copy(
+            viewMode = targetMode,
+            focusPersonId = cur.focusPersonId ?: personId,
+            pathModeActive = true,
+            pathStartId = personId,
+            pathEndId = null
+        )
+    }
+
+    fun selectPersonForPath(personId: String) {
+        val cur = _canvasPrefs.value
+        val newPrefs = when {
+            cur.pathStartId == null -> cur.copy(pathModeActive = true, pathStartId = personId, pathEndId = null)
+            cur.pathEndId == null && personId != cur.pathStartId -> cur.copy(pathModeActive = true, pathEndId = personId)
+            else -> cur.copy(pathModeActive = true, pathStartId = personId, pathEndId = null)
+        }
+        _selectedPersonId.value = null
+        _canvasPrefs.value = newPrefs
+    }
+
+    fun clearPath() {
+        _canvasPrefs.value = _canvasPrefs.value.copy(
+            pathModeActive = false,
+            pathStartId = null,
+            pathEndId = null
+        )
     }
 
     fun updateSearchQuery(query: String) {

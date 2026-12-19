@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -62,7 +63,8 @@ fun PersonDetailSheet(
     onQuickLinkExisting: (QuickRelationKind) -> Unit,
     onSelectRelatedPerson: (PersonEntity) -> Unit,
     onDeleteRelationship: (String) -> Unit,
-    onFocusInMindmap: (PersonEntity) -> Unit = {}
+    onFocusInMindmap: (PersonEntity) -> Unit = {},
+    onStartPathFrom: (PersonEntity) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingActionKind by remember { mutableStateOf<QuickRelationKind?>(null) }
@@ -138,17 +140,34 @@ fun PersonDetailSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            FilledTonalButton(
-                onClick = { onFocusInMindmap(person) },
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.CenterFocusStrong,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Im Mindmap-Fokus öffnen")
+                FilledTonalButton(
+                    onClick = { onFocusInMindmap(person) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CenterFocusStrong,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mindmap-Fokus", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onStartPathFrom(person) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Timeline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Weg zu…", maxLines = 1)
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

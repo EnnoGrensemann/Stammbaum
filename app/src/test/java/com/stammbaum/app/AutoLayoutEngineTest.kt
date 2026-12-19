@@ -252,4 +252,34 @@ class AutoLayoutEngineTest {
         assertThat(algerPos.posY).isEqualTo(christophPos.posY)
         assertThat(abs(algerPos.posX - christophPos.posX)).isLessThan(AutoLayoutEngine.CARD_WIDTH * 2.5f)
     }
+
+    @Test
+    fun packsDisconnectedGroupsIntoCompactTwoDimensionalGrid() {
+        val persons = mutableListOf<PersonEntity>()
+        val rels = mutableListOf<RelationshipEntity>()
+        // Create 6 independent couples with a child each -> should wrap into > 1 row of groups
+        for (g in 1..6) {
+            val p1 = PersonEntity(id = "p1_$g", firstName = "P1_$g", lastName = "G$g")
+            val p2 = PersonEntity(id = "p2_$g", firstName = "P2_$g", lastName = "G$g")
+            val c = PersonEntity(id = "c_$g", firstName = "C_$g", lastName = "G$g")
+            persons.addAll(listOf(p1, p2, c))
+            rels.add(RelationshipEntity(fromPersonId = p1.id, toPersonId = p2.id, type = RelationshipType.PARTNERSHIP))
+            rels.add(RelationshipEntity(fromPersonId = p1.id, toPersonId = c.id, type = RelationshipType.PARENT_CHILD))
+            rels.add(RelationshipEntity(fromPersonId = p2.id, toPersonId = c.id, type = RelationshipType.PARENT_CHILD))
+        }
+
+        val laidOut = AutoLayoutEngine.layout(persons, rels, forceAll = true).associateBy { it.id }
+
+        // Couples must remain side-by-side
+        for (g in 1..6) {
+            val a = laidOut.getValue("p1_$g")
+            val b = laidOut.getValue("p2_$g")
+            assertThat(a.posY).isEqualTo(b.posY)
+            assertThat(abs(a.posX - b.posX)).isAtMost(AutoLayoutEngine.CARD_WIDTH + AutoLayoutEngine.PARTNER_GAP + 2f)
+        }
+
+        // Groups should wrap vertically into at least 2 shelf rows rather than one giant horizontal strip
+        val distinctCoupleYs = (1..6).map { laidOut.getValue("p1_$it").posY }.distinct()
+        assertThat(distinctCoupleYs.size).isAtLeast(2)
+    }
 }

@@ -14,12 +14,105 @@ object AutoLayoutEngine {
     const val PARTNER_GAP = 28f
     const val VERTICAL_GAP = 76f
 
+    const val COMPONENT_GAP = 96f
+
     fun layout(
         persons: List<PersonEntity>,
         relationships: List<RelationshipEntity>,
         forceAll: Boolean = false
     ): List<PersonEntity> {
         if (persons.isEmpty()) return emptyList()
+
+        val personIds = persons.map { it.id }.toSet()
+        val adj = mutableMapOf<String, MutableSet<String>>()
+        for (rel in relationships) {
+            if (rel.fromPersonId in personIds && rel.toPersonId in personIds) {
+                adj.getOrPut(rel.fromPersonId) { mutableSetOf() }.add(rel.toPersonId)
+                adj.getOrPut(rel.toPersonId) { mutableSetOf() }.add(rel.fromPersonId)
+            }
+        }
+
+        // Decompose into connected family components so each group is compactly laid out
+        val visited = mutableSetOf<String>()
+        val components = mutableListOf<List<PersonEntity>>()
+        val personMap = persons.associateBy { it.id }
+
+        for (p in persons) {
+            if (!visited.add(p.id)) continue
+            val comp = mutableListOf<PersonEntity>()
+            val queue = ArrayDeque<String>()
+            queue.add(p.id)
+            while (queue.isNotEmpty()) {
+                val curr = queue.removeFirst()
+                personMap[curr]?.let { comp.add(it) }
+                for (next in adj[curr].orEmpty()) {
+                    if (visited.add(next)) {
+                        queue.add(next)
+                    }
+                }
+            }
+            components.add(comp)
+        }
+
+        // Sort largest components first for cleaner 2D packing
+        val sortedComponents = components.sortedByDescending { it.size }
+        val componentLayouts = sortedComponents.map { comp ->
+            val compIds = comp.map { it.id }.toSet()
+            val compRels = relationships.filter {
+                it.fromPersonId in compIds && it.toPersonId in compIds
+            }
+            val rawPositions = layoutComponent(comp, compRels)
+            val minX = rawPositions.values.minOfOrNull { it.first } ?: 0f
+            val minY = rawPositions.values.minOfOrNull { it.second } ?: 0f
+            val normalized = rawPositions.mapValues { (_, pt) ->
+                Pair(pt.first - minX, pt.second - minY)
+            }
+            val width = (normalized.values.maxOfOrNull { it.first } ?: 0f) + CARD_WIDTH
+            val height = (normalized.values.maxOfOrNull { it.second } ?: 0f) + CARD_HEIGHT
+            Triple(normalized, width, height)
+        }
+
+        // Pack component blocks into a compact 2D shelf layout (not one giant horizontal line)
+        val totalArea = componentLayouts.sumOf { (_, w, h) -> (w * h).toDouble() }
+        val targetRowWidth = maxOf(1300f, kotlin.math.sqrt(totalArea).toFloat() * 1.45f)
+
+        val finalPositions = mutableMapOf<String, Pair<Float, Float>>()
+        var cursorX = 0f
+        var cursorY = 0f
+        var shelfHeight = 0f
+
+        for ((positions, width, height) in componentLayouts) {
+            if (cursorX > 0f && cursorX + width > targetRowWidth) {
+                cursorX = 0f
+                cursorY += shelfHeight + COMPONENT_GAP
+                shelfHeight = 0f
+            }
+            for ((id, pt) in positions) {
+                finalPositions[id] = Pair(pt.first + cursorX, pt.second + cursorY)
+            }
+            cursorX += width + COMPONENT_GAP
+            if (height > shelfHeight) shelfHeight = height
+        }
+
+        return persons.map { person ->
+            if (!forceAll && person.isPinnedPosition) {
+                person
+            } else {
+                val (nx, ny) = finalPositions[person.id] ?: Pair(person.posX, person.posY)
+                person.copy(
+                    posX = nx,
+                    posY = ny,
+                    isPinnedPosition = if (forceAll) false else person.isPinnedPosition
+                )
+            }
+        }
+    }
+
+    private fun layoutComponent(
+        persons: List<PersonEntity>,
+        relationships: List<RelationshipEntity>
+    ): Map<String, Pair<Float, Float>> {
+        if (persons.isEmpty()) return emptyMap()
 
         val personIds = persons.map { it.id }.toSet()
         val generation = assignGenerations(persons, relationships)
@@ -334,18 +427,7 @@ object AutoLayoutEngine {
             }
         }
 
-        return persons.map { person ->
-            if (!forceAll && person.isPinnedPosition) {
-                person
-            } else {
-                val (nx, ny) = computedPositions[person.id] ?: Pair(person.posX, person.posY)
-                person.copy(
-                    posX = nx,
-                    posY = ny,
-                    isPinnedPosition = if (forceAll) false else person.isPinnedPosition
-                )
-            }
-        }
+        return computedPositions
     }
 
     private fun assignClustersCentered(

@@ -1,9 +1,11 @@
 package com.stammbaum.app.ui.canvas
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -56,6 +59,7 @@ import com.stammbaum.app.domain.MindmapEdge
 import com.stammbaum.app.domain.RelationshipResolver
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @Composable
@@ -73,7 +77,15 @@ fun FamilyTreeCanvas(
     viewMode: CanvasViewMode = CanvasViewMode.TREE,
     mindmapEdges: List<MindmapEdge> = emptyList(),
     showAllExtendedLines: Boolean = false,
-    focusPersonId: String? = null
+    focusPersonId: String? = null,
+    selectedEdge: MindmapEdge? = null,
+    onEdgeClick: (MindmapEdge) -> Unit = {},
+    onCanvasTap: () -> Unit = {},
+    onPersonLongClick: (PersonEntity) -> Unit = {},
+    highlightedPathNodes: Set<String> = emptySet(),
+    highlightedPathEdges: Set<Pair<String, String>> = emptySet(),
+    pathStartId: String? = null,
+    pathEndId: String? = null
 ) {
     val density = LocalDensity.current
     val cardWidthPx = with(density) { AutoLayoutEngine.CARD_WIDTH.dp.toPx() }
@@ -84,6 +96,11 @@ fun FamilyTreeCanvas(
     val currentScale by rememberUpdatedState(scale)
     val currentPanOffset by rememberUpdatedState(panOffset)
     val currentOnTransformChange by rememberUpdatedState(onTransformChange)
+    val currentViewMode by rememberUpdatedState(viewMode)
+    val currentMindmapEdges by rememberUpdatedState(mindmapEdges)
+    val currentPersons by rememberUpdatedState(persons)
+    val currentOnEdgeClick by rememberUpdatedState(onEdgeClick)
+    val currentOnCanvasTap by rememberUpdatedState(onCanvasTap)
 
     val backgroundColor = MaterialTheme.colorScheme.background
     val lineColor = MaterialTheme.colorScheme.outline
@@ -120,6 +137,64 @@ fun FamilyTreeCanvas(
             }
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = { tapOffset ->
+                        if (currentViewMode != CanvasViewMode.TREE && currentMindmapEdges.isNotEmpty()) {
+                            val worldX = (tapOffset.x - currentPanOffset.x) / currentScale
+                            val worldY = (tapOffset.y - currentPanOffset.y) / currentScale
+                            val hitThreshold = (28f * density.density) / currentScale.coerceAtLeast(0.25f)
+                            val pMap = currentPersons.associateBy { it.id }
+
+                            var bestEdge: MindmapEdge? = null
+                            var bestDist = Float.MAX_VALUE
+
+                            for (edge in currentMindmapEdges) {
+                                val from = pMap[edge.fromId] ?: continue
+                                val to = pMap[edge.toId] ?: continue
+                                val x1 = from.posX * density.density + cardWidthPx / 2f
+                                val y1 = from.posY * density.density + avatarSizePx / 2f
+                                val x2 = to.posX * density.density + cardWidthPx / 2f
+                                val y2 = to.posY * density.density + avatarSizePx / 2f
+
+                                for (step in 1..19) {
+                                    val t = step / 20f
+                                    val omt = 1f - t
+                                    val px: Float
+                                    val py: Float
+                                    if (currentViewMode == CanvasViewMode.MINDMAP_HORIZONTAL) {
+                                        val midX = (x1 + x2) / 2f
+                                        px = omt * omt * omt * x1 +
+                                            3f * omt * omt * t * midX +
+                                            3f * omt * t * t * midX +
+                                            t * t * t * x2
+                                        py = omt * omt * omt * y1 +
+                                            3f * omt * omt * t * y1 +
+                                            3f * omt * t * t * y2 +
+                                            t * t * t * y2
+                                    } else {
+                                        val midX = (x1 + x2) / 2f
+                                        val midY = (y1 + y2) / 2f
+                                        val cx = midX - (y2 - y1) * 0.08f
+                                        val cy = midY + (x2 - x1) * 0.08f
+                                        px = omt * omt * x1 + 2f * omt * t * cx + t * t * x2
+                                        py = omt * omt * y1 + 2f * omt * t * cy + t * t * y2
+                                    }
+                                    val d = hypot(worldX - px, worldY - py)
+                                    if (d < bestDist) {
+                                        bestDist = d
+                                        bestEdge = edge
+                                    }
+                                }
+                            }
+
+                            if (bestEdge != null && bestDist <= hitThreshold) {
+                                currentOnEdgeClick(bestEdge)
+                            } else {
+                                currentOnCanvasTap()
+                            }
+                        } else {
+                            currentOnCanvasTap()
+                        }
+                    },
                     onDoubleTap = { tapOffset ->
                         val oldScale = currentScale
                         val oldPan = currentPanOffset
@@ -430,9 +505,10 @@ fun FamilyTreeCanvas(
                 }
             } else {
                 // Mindmap modes: organic curved Bezier branches + optional relationship labels
+                val hasActivePath = highlightedPathNodes.isNotEmpty()
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                    val strokeWidth = 2.2.dp.toPx()
+                    val baseStrokeWidth = 2.2.dp.toPx()
 
                     fun centerX(p: PersonEntity) = p.posX * density.density + cardWidthPx / 2f
                     fun avatarCenterY(p: PersonEntity) = p.posY * density.density + avatarSizePx / 2f
@@ -445,10 +521,26 @@ fun FamilyTreeCanvas(
                         val x2 = centerX(to)
                         val y2 = avatarCenterY(to)
 
-                        val color = if (edge.isDashed) {
+                        val isOnPath = (edge.fromId to edge.toId) in highlightedPathEdges
+                        val isSelectedEdge = selectedEdge != null &&
+                            ((selectedEdge.fromId == edge.fromId && selectedEdge.toId == edge.toId) ||
+                                (selectedEdge.fromId == edge.toId && selectedEdge.toId == edge.fromId))
+
+                        val baseColor = if (edge.isDashed) {
                             tertiaryColor.copy(alpha = 0.72f)
                         } else {
                             branchColors[idx % branchColors.size]
+                        }
+
+                        val color = when {
+                            isOnPath || isSelectedEdge -> partnerColor
+                            hasActivePath -> baseColor.copy(alpha = 0.14f)
+                            else -> baseColor
+                        }
+                        val width = when {
+                            isOnPath -> 4.2.dp.toPx()
+                            isSelectedEdge -> 3.8.dp.toPx()
+                            else -> baseStrokeWidth
                         }
 
                         val path = Path().apply {
@@ -461,7 +553,6 @@ fun FamilyTreeCanvas(
                                 val midY = (y1 + y2) / 2f
                                 val dx = x2 - x1
                                 val dy = y2 - y1
-                                // Gentle organic curvature perpendicular to segment
                                 val curveOffset = 0.08f
                                 quadraticTo(
                                     midX - dy * curveOffset,
@@ -472,23 +563,33 @@ fun FamilyTreeCanvas(
                             }
                         }
 
+                        if (isOnPath || isSelectedEdge) {
+                            drawPath(
+                                path = path,
+                                color = partnerColor.copy(alpha = 0.25f),
+                                style = Stroke(width = width + 5.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+
                         drawPath(
                             path = path,
                             color = color,
                             style = Stroke(
-                                width = strokeWidth,
+                                width = width,
                                 cap = StrokeCap.Round,
-                                pathEffect = if (edge.isDashed) dashEffect else null
+                                pathEffect = if (edge.isDashed && !isOnPath) dashEffect else null
                             )
                         )
                     }
                 }
 
-                // Relationship label pills on Focus Mindmap branches
+                // Relationship label pills on Focus/Network Mindmap branches (clickable)
                 for (edge in mindmapEdges) {
                     val label = edge.label ?: continue
                     val from = personMap[edge.fromId] ?: continue
                     val to = personMap[edge.toId] ?: continue
+                    val isOnPath = (edge.fromId to edge.toId) in highlightedPathEdges
+                    val pillAlpha = if (hasActivePath && !isOnPath) 0.2f else 1f
                     val x1Dp = from.posX + AutoLayoutEngine.CARD_WIDTH / 2f
                     val y1Dp = from.posY + AutoLayoutEngine.AVATAR_SIZE / 2f
                     val x2Dp = to.posX + AutoLayoutEngine.CARD_WIDTH / 2f
@@ -498,19 +599,22 @@ fun FamilyTreeCanvas(
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = if (isOnPath) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                         tonalElevation = 2.dp,
-                        modifier = Modifier.offset {
-                            IntOffset(
-                                (labelXDp * density.density).roundToInt(),
-                                (labelYDp * density.density).roundToInt()
-                            )
-                        }
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (labelXDp * density.density).roundToInt(),
+                                    (labelYDp * density.density).roundToInt()
+                                )
+                            }
+                            .alpha(pillAlpha)
+                            .clickable { onEdgeClick(edge) }
                     ) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = if (isOnPath) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
@@ -518,9 +622,16 @@ fun FamilyTreeCanvas(
             }
 
             // Person nodes (Circular Avatar + Centered Name/Dates below)
+            val hasActivePath = viewMode != CanvasViewMode.TREE && highlightedPathNodes.isNotEmpty()
             for (person in persons) {
+                val isPathEndpoint = viewMode != CanvasViewMode.TREE &&
+                    (person.id == pathStartId || person.id == pathEndId)
+                val isInPath = viewMode != CanvasViewMode.TREE && person.id in highlightedPathNodes
                 val isSelected = person.id == selectedPersonId ||
+                    isPathEndpoint ||
+                    isInPath ||
                     (viewMode == CanvasViewMode.MINDMAP_FOCUS && person.id == focusPersonId)
+                val nodeAlpha = if (hasActivePath && !isInPath && !isPathEndpoint) 0.22f else 1f
                 val portraitFile = portraitFileProvider(person.photoPath)
 
                 PersonNodeCard(
@@ -528,6 +639,7 @@ fun FamilyTreeCanvas(
                     portraitFile = portraitFile,
                     isSelected = isSelected,
                     onClick = { onPersonClick(person) },
+                    onLongClick = { onPersonLongClick(person) },
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -539,18 +651,21 @@ fun FamilyTreeCanvas(
                             width = AutoLayoutEngine.CARD_WIDTH.dp,
                             height = AutoLayoutEngine.CARD_HEIGHT.dp
                         )
+                        .alpha(nodeAlpha)
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PersonNodeCard(
     person: PersonEntity,
     portraitFile: File?,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val borderColor = if (isSelected) {
@@ -564,10 +679,11 @@ private fun PersonNodeCard(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
         modifier = modifier
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = onClick,
+                onLongClick = onLongClick
             )
             .padding(horizontal = 4.dp)
     ) {

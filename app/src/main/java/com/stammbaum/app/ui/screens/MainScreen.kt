@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MoreVert
@@ -35,9 +36,11 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +74,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,6 +83,7 @@ import com.stammbaum.app.data.local.PersonEntity
 import com.stammbaum.app.data.model.CanvasViewMode
 import com.stammbaum.app.data.model.ThemeMode
 import com.stammbaum.app.domain.AutoLayoutEngine
+import com.stammbaum.app.domain.MindmapEdge
 import com.stammbaum.app.domain.MindmapLayoutEngine
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.StammbaumViewModel
@@ -122,6 +127,31 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             persons = state.persons,
             relationships = state.relationships
         )
+    }
+
+    var selectedEdge by remember { mutableStateOf<MindmapEdge?>(null) }
+
+    LaunchedEffect(state.viewMode) {
+        selectedEdge = null
+    }
+
+    val pathResult = remember(
+        state.viewMode,
+        state.pathStartId,
+        state.pathEndId,
+        state.relationships,
+        layoutResult.edges
+    ) {
+        val startId = state.pathStartId
+        val endId = state.pathEndId
+        if (state.viewMode != CanvasViewMode.TREE && startId != null && endId != null) {
+            MindmapLayoutEngine.findShortestPath(
+                startId = startId,
+                endId = endId,
+                relationships = state.relationships,
+                edges = layoutResult.edges
+            )
+        } else null
     }
 
     // Canvas viewport state
@@ -236,13 +266,35 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 },
                 onCanvasSizeChanged = { canvasSize = it },
                 onPersonClick = { person ->
-                    viewModel.selectPerson(person.id)
+                    selectedEdge = null
+                    if (state.pathModeActive && state.viewMode != CanvasViewMode.TREE) {
+                        viewModel.selectPersonForPath(person.id)
+                    } else {
+                        viewModel.selectPerson(person.id)
+                    }
                 },
                 portraitFileProvider = { viewModel.getPortraitFile(it) },
                 viewMode = state.viewMode,
                 mindmapEdges = layoutResult.edges,
                 showAllExtendedLines = state.showAllExtendedLines,
-                focusPersonId = layoutResult.focusId
+                focusPersonId = layoutResult.focusId,
+                selectedEdge = selectedEdge,
+                onEdgeClick = { edge ->
+                    selectedEdge = edge
+                },
+                onCanvasTap = {
+                    selectedEdge = null
+                },
+                onPersonLongClick = { person ->
+                    if (state.viewMode != CanvasViewMode.TREE) {
+                        selectedEdge = null
+                        viewModel.selectPersonForPath(person.id)
+                    }
+                },
+                highlightedPathNodes = pathResult?.nodeIds?.toSet().orEmpty(),
+                highlightedPathEdges = pathResult?.edgePairs.orEmpty(),
+                pathStartId = state.pathStartId,
+                pathEndId = state.pathEndId
             )
 
             // Empty State Welcome Card
@@ -476,7 +528,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                     }
                 }
 
-                // Compact View Mode Switcher (Stammbaum | Fokus | Netz | Horizontal)
+                // Compact View Mode Switcher (Stammbaum | Fokus | Netz | Horizontal | Weg)
                 if (state.searchResults.isEmpty() && state.persons.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(
@@ -500,6 +552,87 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             )
+                        }
+                        if (state.viewMode != CanvasViewMode.TREE) {
+                            item(key = "path_mode_chip") {
+                                FilterChip(
+                                    selected = state.pathModeActive,
+                                    onClick = { viewModel.togglePathMode() },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Timeline,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Weg",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.pathModeActive && state.viewMode != CanvasViewMode.TREE) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val personById = remember(state.persons) { state.persons.associateBy { it.id } }
+                        val startName = state.pathStartId?.let { personById[it]?.firstName }
+                        val endName = state.pathEndId?.let { personById[it]?.firstName }
+                        val bannerText = when {
+                            startName == null -> "Weg: 1. Person antippen (oder gedrückt halten)"
+                            endName == null -> "Start: $startName → 2. Person antippen"
+                            pathResult != null -> {
+                                val names = pathResult.nodeIds.mapNotNull { personById[it]?.firstName }
+                                val steps = (pathResult.nodeIds.size - 1).coerceAtLeast(0)
+                                "${names.joinToString(" → ")} ($steps ${if (steps == 1) "Schritt" else "Schritte"})"
+                            }
+                            else -> "Kein Verbindungsweg zwischen $startName und $endName"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.95f),
+                            tonalElevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Timeline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = bannerText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.clearPath() },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Weg zurücksetzen",
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -546,6 +679,99 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Edge Info Card when a connection is tapped in Mindmap views
+            val activeEdge = selectedEdge
+            if (activeEdge != null && state.viewMode != CanvasViewMode.TREE) {
+                val fromPerson = state.persons.firstOrNull { it.id == activeEdge.fromId }
+                val toPerson = state.persons.firstOrNull { it.id == activeEdge.toId }
+                if (fromPerson != null && toPerson != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, bottom = 16.dp, end = 124.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${fromPerson.firstName} ↔ ${toPerson.firstName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val subtitle = listOfNotNull(
+                                        activeEdge.typeLabel.takeIf { it.isNotBlank() } ?: activeEdge.label,
+                                        activeEdge.dateInfo
+                                    ).joinToString(" · ")
+                                    if (subtitle.isNotBlank()) {
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (activeEdge.relationshipId != null) {
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.deleteRelationship(activeEdge.relationshipId)
+                                            selectedEdge = null
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Beziehung löschen",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { selectedEdge = null },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Schließen",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AssistChip(
+                                    onClick = {
+                                        selectedEdge = null
+                                        viewModel.selectPerson(fromPerson.id)
+                                        focusOnPerson(fromPerson)
+                                    },
+                                    label = { Text(fromPerson.firstName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        selectedEdge = null
+                                        viewModel.selectPerson(toPerson.id)
+                                        focusOnPerson(toPerson)
+                                    },
+                                    label = { Text(toPerson.firstName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
                             }
                         }
                     }
@@ -618,6 +844,9 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             },
             onFocusInMindmap = { person ->
                 viewModel.focusInMindmap(person.id)
+            },
+            onStartPathFrom = { person ->
+                viewModel.startPathFrom(person.id)
             }
         )
     }
