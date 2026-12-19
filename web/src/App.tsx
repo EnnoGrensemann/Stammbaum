@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { GoogleAuthProvider, User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -199,10 +199,18 @@ export default function App() {
     if (layoutResult.persons.length > 0) fitToScreen(layoutResult.persons);
   }, [viewMode, layoutResult.focusId, persons.length === 0]);
 
+  const isAndroidAuth = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('android_auth') === '1';
+
   const handleSignIn = async () => {
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const res = await signInWithPopup(auth, googleProvider);
+      if (isAndroidAuth) {
+        const cred = GoogleAuthProvider.credentialFromResult(res);
+        if (cred?.idToken) {
+          window.location.href = `stammbaum://auth?idToken=${encodeURIComponent(cred.idToken)}`;
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAuthError(msg);

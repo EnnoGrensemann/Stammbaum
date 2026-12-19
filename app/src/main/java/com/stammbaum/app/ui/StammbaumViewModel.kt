@@ -110,6 +110,16 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
     fun signInCloud(activity: android.app.Activity) {
         cloudSync.signIn(activity) { res ->
             viewModelScope.launch {
+                res.onFailure { e ->
+                    _messages.emit("Cloud-Anmeldung fehlgeschlagen: ${e.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun completeCloudSignInWithIdToken(idToken: String) {
+        cloudSync.completeSignInWithIdToken(idToken) { res ->
+            viewModelScope.launch {
                 res.onSuccess { email ->
                     _messages.emit("Cloud-Sync aktiv ($email)")
                 }.onFailure { e ->

@@ -7,6 +7,6 @@ __pycache__/
 .cache/
 node_modules/.cache/
 /src/
-tsconfig.json
-vite.config.ts
-index.html
+/tsconfig.json
+/vite.config.ts
+/index.html

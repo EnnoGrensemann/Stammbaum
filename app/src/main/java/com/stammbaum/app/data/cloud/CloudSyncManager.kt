@@ -2,13 +2,15 @@ package com.stammbaum.app.data.cloud
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.OAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.stammbaum.app.data.local.PersonEntity
@@ -44,8 +46,8 @@ class CloudSyncManager(
 ) {
     companion object {
         const val PROJECT_ID = "commanding-tome-13x0l"
-        const val APP_ID = "1:1064623728068:android:f002a4ea2f7d6f147a7091"
-        const val API_KEY = "AIzaSyB0vFXfrgZMyc7Nn_azbfHOO3Z0th-YsGo"
+        const val APP_ID = "1:1064623728068:web:a2a06711dd9b0a0e7a7091"
+        const val API_KEY = "AIzaSyDx59a_NQUJ-QiOtBZWVpDx1e1jex3XL3M"
         const val SENDER_ID = "1064623728068"
         const val DATABASE_ID = "stammbaum-db"
         const val WEB_APP_URL = "https://stammbaum-web-1064623728068.europe-west2.run.app"
@@ -94,10 +96,18 @@ class CloudSyncManager(
     }
 
     fun signIn(activity: Activity, onResult: (Result<String>) -> Unit) {
-        val provider = OAuthProvider.newBuilder("google.com").build()
-        val pending = auth.pendingAuthResult
-        val task = pending ?: auth.startActivityForSignInWithProvider(activity, provider)
-        task
+        try {
+            val authUrl = "$WEB_APP_URL/?android_auth=1"
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
+        } catch (e: Exception) {
+            _state.value = _state.value.copy(lastSyncMessage = "Browser konnte nicht geöffnet werden: ${e.message}")
+            onResult(Result.failure(e))
+        }
+    }
+
+    fun completeSignInWithIdToken(idToken: String, onResult: (Result<String>) -> Unit) {
+        val credential = GoogleAuthProvider.getCredential(idToken, null)
+        auth.signInWithCredential(credential)
             .addOnSuccessListener { res ->
                 val email = res.user?.email ?: ""
                 onResult(Result.success(email))
