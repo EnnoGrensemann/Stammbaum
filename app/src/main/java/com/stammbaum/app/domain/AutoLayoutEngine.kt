@@ -59,6 +59,16 @@ object AutoLayoutEngine {
             }
         }
 
+        val extendedNeighbors = mutableMapOf<String, MutableList<String>>()
+        for (rel in relationships) {
+            if (rel.type == RelationshipType.EXTENDED &&
+                rel.fromPersonId in personIds && rel.toPersonId in personIds
+            ) {
+                extendedNeighbors.getOrPut(rel.fromPersonId) { mutableListOf() }.add(rel.toPersonId)
+                extendedNeighbors.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId)
+            }
+        }
+
         val minGen = rows.keys.firstOrNull() ?: 0
         val computedPositions = mutableMapOf<String, Pair<Float, Float>>()
 
@@ -228,16 +238,29 @@ object AutoLayoutEngine {
             }
         }
 
-        // Pass 3: Re-align child rows centered under their parents
+        // Pass 3: Re-align child rows centered under their parents (or extended relative if orphan)
+        fun clusterAnchorX(cluster: List<PersonEntity>): Float? {
+            val allParentXs = cluster.flatMap { member ->
+                parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
+            }
+            if (allParentXs.isNotEmpty()) return allParentXs.average().toFloat()
+
+            // Fallback: anchor via EXTENDED relative's parent X (or relative's X) so e.g. Alger sits next to Christoph
+            val extParentXs = cluster.flatMap { member ->
+                extendedNeighbors[member.id].orEmpty().flatMap { relId ->
+                    parentsOf[relId]?.mapNotNull { computedPositions[it]?.first }
+                        ?: listOfNotNull(computedPositions[relId]?.first)
+                }
+            }
+            if (extParentXs.isNotEmpty()) return extParentXs.average().toFloat() + 1f
+            return null
+        }
+
         for ((gen, clusters) in rowClusters) {
             val y = (gen - minGen) * (CARD_HEIGHT + VERTICAL_GAP)
             if (clusters.size > 1 && gen > minGen) {
                 clusters.sortBy { cluster ->
-                    val allParentXs = cluster.flatMap { member ->
-                        parentsOf[member.id]?.mapNotNull { computedPositions[it]?.first }.orEmpty()
-                    }
-                    if (allParentXs.isNotEmpty()) allParentXs.average().toFloat()
-                    else cluster.minOf { computedPositions[it.id]?.first ?: 0f }
+                    clusterAnchorX(cluster) ?: cluster.minOf { computedPositions[it.id]?.first ?: 0f }
                 }
             }
             orientTwoPersonClustersForSiblings(clusters, parentsOf, computedPositions)
@@ -250,7 +273,11 @@ object AutoLayoutEngine {
                             computedPositions[pid]?.first?.plus(CARD_WIDTH / 2f)
                         }.orEmpty()
                     }
-                    if (parentCenters.isNotEmpty()) parentCenters.average().toFloat() else null
+                    if (parentCenters.isNotEmpty()) {
+                        parentCenters.average().toFloat()
+                    } else {
+                        clusterAnchorX(cluster)?.plus(CARD_WIDTH / 2f)
+                    }
                 }
             }
         }
@@ -285,7 +312,7 @@ object AutoLayoutEngine {
                     when {
                         p0Center != null -> p0Center + halfStep
                         p1Center != null -> p1Center - halfStep
-                        else -> null
+                        else -> clusterAnchorX(cluster)?.plus(CARD_WIDTH / 2f)
                     }
                 } else {
                     val parentCenters = cluster.flatMap { member ->
@@ -293,7 +320,16 @@ object AutoLayoutEngine {
                             computedPositions[pid]?.first?.plus(CARD_WIDTH / 2f)
                         }.orEmpty()
                     }
-                    if (parentCenters.isNotEmpty()) parentCenters.average().toFloat() else null
+                    if (parentCenters.isNotEmpty()) {
+                        parentCenters.average().toFloat()
+                    } else {
+                        val relCenters = cluster.flatMap { member ->
+                            extendedNeighbors[member.id].orEmpty().mapNotNull { relId ->
+                                computedPositions[relId]?.first?.plus(CARD_WIDTH / 2f)
+                            }
+                        }
+                        if (relCenters.isNotEmpty()) relCenters.average().toFloat() + CARD_WIDTH + HORIZONTAL_GAP else null
+                    }
                 }
             }
         }

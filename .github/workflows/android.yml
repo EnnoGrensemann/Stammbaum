@@ -51,10 +51,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.15
-          name: Stammbaum v1.1.15
+          tag_name: v1.1.16
+          name: Stammbaum v1.1.16
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.15).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.16).
+            - Fix: Nebenlinien (z. B. Cousin/Tante/Onkel) kreuzen keine Personen mehr, sondern werden als gebogene Bögen über der Reihe dargestellt und standardmäßig nur für die ausgewählte Person eingeblendet (optional umschaltbar im Menü)
+            - Fix: Personen, die nur über Nebenlinien verknüpft sind (z. B. Alger über Cousin), werden jetzt direkt neben ihrer Bezugsperson platziert
+            - Neu: 3 Mindmap-Ansichten zusätzlich zum Stammbaum direkt unter der Suche umschaltbar: „Fokus“ (radial um ausgewählte Person), „Netz“ (organisches Beziehungsnetz) und „Horizontal“ (Generationen von links nach rechts)
+            - Neu: Im Personen-Detailblatt direkt „Im Mindmap-Fokus öffnen“ verfügbar
             - Neu: Modernes App-Icon im Google-4-Farben-Stil (Adaptive Icon)
             - Fix: Abschließende Kinder-Zentrierung nach der Eltern-Ausrichtung, sodass Kinder (z. B. Tomke unter Claudia & Folker) exakt mittig unter ihren Eltern stehen
             - Fix: Eltern (z. B. Christian & Elfriede, Weekeline) und Kinder (z. B. Christian & Angela) bleiben sauber über/unter ihren eigenen Zweigen zentriert ohne Kreuzungen

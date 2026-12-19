@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.stammbaum.app.StammbaumApp
 import com.stammbaum.app.data.local.PersonEntity
 import com.stammbaum.app.data.local.RelationshipEntity
+import com.stammbaum.app.data.model.CanvasViewMode
 import com.stammbaum.app.data.model.ExtendedSubType
 import com.stammbaum.app.data.model.FlexibleDate
 import com.stammbaum.app.data.model.Gender
@@ -59,6 +60,12 @@ data class QuickRelationContext(
     val kind: QuickRelationKind
 )
 
+private data class CanvasViewPrefs(
+    val viewMode: CanvasViewMode = CanvasViewMode.TREE,
+    val focusPersonId: String? = null,
+    val showAllExtendedLines: Boolean = false
+)
+
 data class StammbaumUiState(
     val persons: List<PersonEntity> = emptyList(),
     val relationships: List<RelationshipEntity> = emptyList(),
@@ -66,7 +73,10 @@ data class StammbaumUiState(
     val searchQuery: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
-    val githubToken: String = ""
+    val githubToken: String = "",
+    val viewMode: CanvasViewMode = CanvasViewMode.TREE,
+    val focusPersonId: String? = null,
+    val showAllExtendedLines: Boolean = false
 ) {
     val selectedPerson: PersonEntity?
         get() = persons.firstOrNull { it.id == selectedPersonId }
@@ -90,6 +100,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _selectedPersonId = MutableStateFlow<String?>(null)
     private val _searchQuery = MutableStateFlow("")
+    private val _canvasPrefs = MutableStateFlow(CanvasViewPrefs())
 
     private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
@@ -108,8 +119,10 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         _searchQuery,
         prefs.themeMode,
         prefs.dynamicColor,
-        prefs.githubToken
+        prefs.githubToken,
+        _canvasPrefs
     ) { values ->
+        val canvasPrefs = values[7] as CanvasViewPrefs
         @Suppress("UNCHECKED_CAST")
         StammbaumUiState(
             persons = values[0] as List<PersonEntity>,
@@ -118,7 +131,10 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             searchQuery = values[3] as String,
             themeMode = values[4] as ThemeMode,
             dynamicColor = values[5] as Boolean,
-            githubToken = values[6] as String
+            githubToken = values[6] as String,
+            viewMode = canvasPrefs.viewMode,
+            focusPersonId = canvasPrefs.focusPersonId,
+            showAllExtendedLines = canvasPrefs.showAllExtendedLines
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,6 +146,31 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectPerson(personId: String?) {
         _selectedPersonId.value = personId
+        if (personId != null && _canvasPrefs.value.focusPersonId == null) {
+            _canvasPrefs.value = _canvasPrefs.value.copy(focusPersonId = personId)
+        }
+    }
+
+    fun setViewMode(mode: CanvasViewMode) {
+        val currentFocus = _canvasPrefs.value.focusPersonId
+            ?: _selectedPersonId.value
+            ?: uiState.value.persons.firstOrNull()?.id
+        _canvasPrefs.value = _canvasPrefs.value.copy(
+            viewMode = mode,
+            focusPersonId = currentFocus
+        )
+    }
+
+    fun focusInMindmap(personId: String) {
+        _selectedPersonId.value = null
+        _canvasPrefs.value = _canvasPrefs.value.copy(
+            viewMode = CanvasViewMode.MINDMAP_FOCUS,
+            focusPersonId = personId
+        )
+    }
+
+    fun setShowAllExtendedLines(show: Boolean) {
+        _canvasPrefs.value = _canvasPrefs.value.copy(showAllExtendedLines = show)
     }
 
     fun updateSearchQuery(query: String) {

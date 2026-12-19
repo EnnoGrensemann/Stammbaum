@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -35,12 +36,15 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,8 +76,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stammbaum.app.BuildConfig
 import com.stammbaum.app.data.local.PersonEntity
+import com.stammbaum.app.data.model.CanvasViewMode
 import com.stammbaum.app.data.model.ThemeMode
 import com.stammbaum.app.domain.AutoLayoutEngine
+import com.stammbaum.app.domain.MindmapLayoutEngine
 import com.stammbaum.app.ui.QuickRelationContext
 import com.stammbaum.app.ui.StammbaumViewModel
 import com.stammbaum.app.ui.UpdateUiState
@@ -104,6 +110,20 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         }
     }
 
+    val layoutResult = remember(
+        state.viewMode,
+        state.focusPersonId,
+        state.persons,
+        state.relationships
+    ) {
+        MindmapLayoutEngine.compute(
+            mode = state.viewMode,
+            focusPersonId = state.focusPersonId,
+            persons = state.persons,
+            relationships = state.relationships
+        )
+    }
+
     // Canvas viewport state
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset(180f, 320f)) }
@@ -112,9 +132,10 @@ fun MainScreen(viewModel: StammbaumViewModel) {
 
     fun focusOnPerson(person: PersonEntity) {
         if (canvasSize.width == 0 || canvasSize.height == 0) return
+        val positioned = layoutResult.persons.find { it.id == person.id } ?: person
         val targetScale = scale.coerceIn(0.8f, 1.25f)
-        val centerX = (person.posX + AutoLayoutEngine.CARD_WIDTH / 2f) * density.density
-        val centerY = (person.posY + AutoLayoutEngine.CARD_HEIGHT / 2f) * density.density
+        val centerX = (positioned.posX + AutoLayoutEngine.CARD_WIDTH / 2f) * density.density
+        val centerY = (positioned.posY + AutoLayoutEngine.CARD_HEIGHT / 2f) * density.density
         scale = targetScale
         panOffset = Offset(
             x = canvasSize.width / 2f - centerX * targetScale,
@@ -123,11 +144,12 @@ fun MainScreen(viewModel: StammbaumViewModel) {
     }
 
     fun fitToScreen() {
-        if (state.persons.isEmpty() || canvasSize.width == 0 || canvasSize.height == 0) return
-        val minX = state.persons.minOf { it.posX } * density.density
-        val maxX = (state.persons.maxOf { it.posX } + AutoLayoutEngine.CARD_WIDTH) * density.density
-        val minY = state.persons.minOf { it.posY } * density.density
-        val maxY = (state.persons.maxOf { it.posY } + AutoLayoutEngine.CARD_HEIGHT) * density.density
+        val displayPersons = layoutResult.persons
+        if (displayPersons.isEmpty() || canvasSize.width == 0 || canvasSize.height == 0) return
+        val minX = displayPersons.minOf { it.posX } * density.density
+        val maxX = (displayPersons.maxOf { it.posX } + AutoLayoutEngine.CARD_WIDTH) * density.density
+        val minY = displayPersons.minOf { it.posY } * density.density
+        val maxY = (displayPersons.maxOf { it.posY } + AutoLayoutEngine.CARD_HEIGHT) * density.density
 
         val contentW = (maxX - minX).coerceAtLeast(1f)
         val contentH = (maxY - minY).coerceAtLeast(1f)
@@ -145,10 +167,12 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         )
     }
 
-    LaunchedEffect(state.persons.size, canvasSize) {
-        if (!hasInitializedCenter && state.persons.isNotEmpty() && canvasSize.width > 0) {
-            fitToScreen()
-            hasInitializedCenter = true
+    LaunchedEffect(state.persons.size, canvasSize, state.viewMode, layoutResult.focusId) {
+        if (state.persons.isNotEmpty() && canvasSize.width > 0) {
+            if (!hasInitializedCenter || state.viewMode != CanvasViewMode.TREE) {
+                fitToScreen()
+                hasInitializedCenter = true
+            }
         }
     }
 
@@ -201,7 +225,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         ) {
             // Infinite Zoom/Pan Canvas
             FamilyTreeCanvas(
-                persons = state.persons,
+                persons = layoutResult.persons,
                 relationships = state.relationships,
                 selectedPersonId = state.selectedPersonId,
                 scale = scale,
@@ -214,7 +238,11 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 onPersonClick = { person ->
                     viewModel.selectPerson(person.id)
                 },
-                portraitFileProvider = { viewModel.getPortraitFile(it) }
+                portraitFileProvider = { viewModel.getPortraitFile(it) },
+                viewMode = state.viewMode,
+                mindmapEdges = layoutResult.edges,
+                showAllExtendedLines = state.showAllExtendedLines,
+                focusPersonId = layoutResult.focusId
             )
 
             // Empty State Welcome Card
@@ -409,6 +437,19 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                         viewModel.setDynamicColor(!state.dynamicColor)
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Alle Nebenlinien anzeigen") },
+                                    leadingIcon = { Icon(Icons.Outlined.Visibility, contentDescription = null) },
+                                    trailingIcon = {
+                                        Switch(
+                                            checked = state.showAllExtendedLines,
+                                            onCheckedChange = { viewModel.setShowAllExtendedLines(it) }
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.setShowAllExtendedLines(!state.showAllExtendedLines)
+                                    }
+                                )
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text("Nach Updates suchen (v${BuildConfig.VERSION_NAME})") },
@@ -431,6 +472,34 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Compact View Mode Switcher (Stammbaum | Fokus | Netz | Horizontal)
+                if (state.searchResults.isEmpty() && state.persons.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(CanvasViewMode.entries, key = { it.name }) { mode ->
+                            val selected = state.viewMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.setViewMode(mode) },
+                                label = {
+                                    Text(
+                                        text = mode.labelDe,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
                         }
                     }
                 }
@@ -546,6 +615,9 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             },
             onDeleteRelationship = { relId ->
                 viewModel.deleteRelationship(relId)
+            },
+            onFocusInMindmap = { person ->
+                viewModel.focusInMindmap(person.id)
             }
         )
     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -60,7 +61,8 @@ fun PersonDetailSheet(
     onQuickAddNew: (QuickRelationKind) -> Unit,
     onQuickLinkExisting: (QuickRelationKind) -> Unit,
     onSelectRelatedPerson: (PersonEntity) -> Unit,
-    onDeleteRelationship: (String) -> Unit
+    onDeleteRelationship: (String) -> Unit,
+    onFocusInMindmap: (PersonEntity) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingActionKind by remember { mutableStateOf<QuickRelationKind?>(null) }
@@ -135,7 +137,21 @@ fun PersonDetailSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+            FilledTonalButton(
+                onClick = { onFocusInMindmap(person) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CenterFocusStrong,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Im Mindmap-Fokus öffnen")
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "Schnell verknüpfen",
                 style = MaterialTheme.typography.labelLarge,

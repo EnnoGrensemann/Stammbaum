@@ -227,4 +227,29 @@ class AutoLayoutEngineTest {
         assertThat(tomkeX).isAtLeast(minOf(claudiaX, folkerX) - 10f)
         assertThat(tomkeX).isAtMost(maxOf(claudiaX, folkerX) + 10f)
     }
+
+    @Test
+    fun extendedOnlyRelativeIsPlacedAdjacentToExtendedAnchor() {
+        val gerd = PersonEntity(id = "gerd", firstName = "Gerd", lastName = "G")
+        val christoph = PersonEntity(id = "christoph", firstName = "Christoph", lastName = "G")
+        val enno = PersonEntity(id = "enno", firstName = "Enno", lastName = "G")
+        val alger = PersonEntity(id = "alger", firstName = "Alger", lastName = "X")
+
+        val rels = listOf(
+            RelationshipEntity(fromPersonId = "gerd", toPersonId = "christoph", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "gerd", toPersonId = "enno", type = RelationshipType.PARENT_CHILD),
+            RelationshipEntity(fromPersonId = "christoph", toPersonId = "alger", type = RelationshipType.EXTENDED, subType = "COUSIN")
+        )
+
+        val laidOut = AutoLayoutEngine.layout(
+            listOf(gerd, christoph, enno, alger),
+            rels,
+            forceAll = true
+        ).associateBy { it.id }
+
+        val christophPos = laidOut.getValue("christoph")
+        val algerPos = laidOut.getValue("alger")
+        assertThat(algerPos.posY).isEqualTo(christophPos.posY)
+        assertThat(abs(algerPos.posX - christophPos.posX)).isLessThan(AutoLayoutEngine.CARD_WIDTH * 2.5f)
+    }
 }

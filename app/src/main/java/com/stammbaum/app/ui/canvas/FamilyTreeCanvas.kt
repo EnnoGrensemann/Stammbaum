@@ -30,8 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -46,9 +48,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.stammbaum.app.data.local.PersonEntity
 import com.stammbaum.app.data.local.RelationshipEntity
+import com.stammbaum.app.data.model.CanvasViewMode
 import com.stammbaum.app.data.model.PartnershipSubType
 import com.stammbaum.app.data.model.RelationshipType
 import com.stammbaum.app.domain.AutoLayoutEngine
+import com.stammbaum.app.domain.MindmapEdge
 import com.stammbaum.app.domain.RelationshipResolver
 import java.io.File
 import kotlin.math.abs
@@ -65,7 +69,11 @@ fun FamilyTreeCanvas(
     onCanvasSizeChanged: (IntSize) -> Unit,
     onPersonClick: (PersonEntity) -> Unit,
     portraitFileProvider: (String?) -> File?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    viewMode: CanvasViewMode = CanvasViewMode.TREE,
+    mindmapEdges: List<MindmapEdge> = emptyList(),
+    showAllExtendedLines: Boolean = false,
+    focusPersonId: String? = null
 ) {
     val density = LocalDensity.current
     val cardWidthPx = with(density) { AutoLayoutEngine.CARD_WIDTH.dp.toPx() }
@@ -162,246 +170,357 @@ fun FamilyTreeCanvas(
         ) {
             val personMap = persons.associateBy { it.id }
 
-            // Orthogonal T-junction & bus-line routing (matching reference family tree style)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-                val fineDash = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
-                val strokeWidth = 2.dp.toPx()
-                val partnerStrokeWidth = 2.5.dp.toPx()
+            if (viewMode == CanvasViewMode.TREE) {
+                val visibleExtended = relationships.filter { rel ->
+                    rel.type == RelationshipType.EXTENDED &&
+                        (showAllExtendedLines ||
+                            selectedPersonId == rel.fromPersonId ||
+                            selectedPersonId == rel.toPersonId)
+                }
 
-                fun centerX(p: PersonEntity) = p.posX * density.density + cardWidthPx / 2f
-                fun topY(p: PersonEntity) = p.posY * density.density
-                fun avatarCenterY(p: PersonEntity) = topY(p) + avatarSizePx / 2f
-                fun avatarLeftX(p: PersonEntity) = centerX(p) - avatarSizePx / 2f
-                fun avatarRightX(p: PersonEntity) = centerX(p) + avatarSizePx / 2f
+                // Orthogonal T-junction & bus-line routing
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    val fineDash = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+                    val strokeWidth = 2.dp.toPx()
+                    val partnerStrokeWidth = 2.5.dp.toPx()
 
-                // 1. Draw partnership horizontal lines at avatar-center height
-                val partnerPairs = mutableSetOf<Set<String>>()
-                for (rel in relationships) {
-                    if (rel.type != RelationshipType.PARTNERSHIP) continue
-                    val from = personMap[rel.fromPersonId] ?: continue
-                    val to = personMap[rel.toPersonId] ?: continue
-                    partnerPairs.add(setOf(from.id, to.id))
+                    fun centerX(p: PersonEntity) = p.posX * density.density + cardWidthPx / 2f
+                    fun topY(p: PersonEntity) = p.posY * density.density
+                    fun avatarCenterY(p: PersonEntity) = topY(p) + avatarSizePx / 2f
+                    fun avatarLeftX(p: PersonEntity) = centerX(p) - avatarSizePx / 2f
+                    fun avatarRightX(p: PersonEntity) = centerX(p) + avatarSizePx / 2f
 
-                    val left = if (from.posX <= to.posX) from else to
-                    val right = if (from.posX <= to.posX) to else from
-                    val sub = PartnershipSubType.fromName(rel.subType)
+                    // 1. Draw partnership horizontal lines at avatar-center height
+                    val partnerPairs = mutableSetOf<Set<String>>()
+                    for (rel in relationships) {
+                        if (rel.type != RelationshipType.PARTNERSHIP) continue
+                        val from = personMap[rel.fromPersonId] ?: continue
+                        val to = personMap[rel.toPersonId] ?: continue
+                        partnerPairs.add(setOf(from.id, to.id))
 
-                    val y1 = avatarCenterY(left)
-                    val y2 = avatarCenterY(right)
-                    val startX = avatarRightX(left)
-                    val endX = avatarLeftX(right)
+                        val left = if (from.posX <= to.posX) from else to
+                        val right = if (from.posX <= to.posX) to else from
+                        val sub = PartnershipSubType.fromName(rel.subType)
 
-                    val (pColor, pWidth, pEffect) = when {
-                        sub.isFormer -> Triple(errorColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
-                        sub == PartnershipSubType.MARRIED -> Triple(partnerColor, partnerStrokeWidth, null)
-                        sub == PartnershipSubType.WIDOWED -> Triple(partnerColor.copy(alpha = 0.75f), 2.dp.toPx(), null)
-                        else -> Triple(lineColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect) // Unmarried partnership
+                        val y1 = avatarCenterY(left)
+                        val y2 = avatarCenterY(right)
+                        val startX = avatarRightX(left)
+                        val endX = avatarLeftX(right)
+
+                        val (pColor, pWidth, pEffect) = when {
+                            sub.isFormer -> Triple(errorColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
+                            sub == PartnershipSubType.MARRIED -> Triple(partnerColor, partnerStrokeWidth, null)
+                            sub == PartnershipSubType.WIDOWED -> Triple(partnerColor.copy(alpha = 0.75f), 2.dp.toPx(), null)
+                            else -> Triple(lineColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
+                        }
+
+                        drawLine(
+                            color = pColor,
+                            start = Offset(startX, y1),
+                            end = Offset(endX, y2),
+                            strokeWidth = pWidth,
+                            cap = StrokeCap.Round,
+                            pathEffect = pEffect
+                        )
                     }
 
-                    drawLine(
-                        color = pColor,
-                        start = Offset(startX, y1),
-                        end = Offset(endX, y2),
-                        strokeWidth = pWidth,
-                        cap = StrokeCap.Round,
-                        pathEffect = pEffect
+                    // 2. Group children by their parent-set for clean orthogonal bus lines
+                    val childToParents = mutableMapOf<String, MutableList<String>>()
+                    for (rel in relationships) {
+                        if (rel.type == RelationshipType.PARENT_CHILD &&
+                            rel.fromPersonId in personMap && rel.toPersonId in personMap
+                        ) {
+                            childToParents.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId)
+                        }
+                    }
+
+                    val familyGroups = mutableMapOf<List<String>, MutableList<PersonEntity>>()
+                    for ((childId, parentIds) in childToParents) {
+                        val child = personMap[childId] ?: continue
+                        val key = parentIds.distinct().sorted()
+                        familyGroups.getOrPut(key) { mutableListOf() }.add(child)
+                    }
+
+                    data class FamilyBusSpec(
+                        val stemX: Float,
+                        val stemY: Float,
+                        val minChildTopY: Float,
+                        val busMinX: Float,
+                        val busMaxX: Float,
+                        val children: List<PersonEntity>
                     )
-                }
 
-                // 2. Group children by their parent-set for clean orthogonal bus lines
-                val childToParents = mutableMapOf<String, MutableList<String>>()
-                for (rel in relationships) {
-                    if (rel.type == RelationshipType.PARENT_CHILD &&
-                        rel.fromPersonId in personMap && rel.toPersonId in personMap
-                    ) {
-                        childToParents.getOrPut(rel.toPersonId) { mutableListOf() }.add(rel.fromPersonId)
+                    val busSpecs = mutableListOf<FamilyBusSpec>()
+                    for ((_, children) in familyGroups) {
+                        val parentIds = childToParents[children.first().id]?.distinct()?.sorted().orEmpty()
+                        val parents = parentIds.mapNotNull { personMap[it] }
+                        if (parents.isEmpty() || children.isEmpty()) continue
+
+                        val (stemX, stemY) = if (parents.size >= 2) {
+                            val p1 = parents[0]
+                            val p2 = parents[1]
+                            val midX = (centerX(p1) + centerX(p2)) / 2f
+                            val sameRow = abs(p1.posY - p2.posY) < 10f
+                            if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
+                                val left = if (p1.posX <= p2.posX) p1 else p2
+                                val right = if (p1.posX <= p2.posX) p2 else p1
+                                drawLine(
+                                    color = lineColor.copy(alpha = 0.45f),
+                                    start = Offset(avatarRightX(left), avatarCenterY(left)),
+                                    end = Offset(avatarLeftX(right), avatarCenterY(right)),
+                                    strokeWidth = 1.6.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    pathEffect = fineDash
+                                )
+                            }
+                            val startY = if (sameRow) avatarCenterY(p1) else maxOf(topY(p1), topY(p2)) + cardHeightPx
+                            Pair(midX, startY)
+                        } else {
+                            val p = parents[0]
+                            Pair(centerX(p), topY(p) + cardHeightPx - 4.dp.toPx())
+                        }
+
+                        val childXs = children.map { centerX(it) }
+                        busSpecs.add(
+                            FamilyBusSpec(
+                                stemX = stemX,
+                                stemY = stemY,
+                                minChildTopY = children.minOf { topY(it) },
+                                busMinX = minOf(stemX, childXs.min()),
+                                busMaxX = maxOf(stemX, childXs.max()),
+                                children = children
+                            )
+                        )
                     }
-                }
 
-                val familyGroups = mutableMapOf<List<String>, MutableList<PersonEntity>>()
-                for ((childId, parentIds) in childToParents) {
-                    val child = personMap[childId] ?: continue
-                    val key = parentIds.distinct().sorted()
-                    familyGroups.getOrPut(key) { mutableListOf() }.add(child)
-                }
+                    val laneSpacing = 12.dp.toPx()
+                    val haloWidth = 6.dp.toPx()
+                    val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
+                    for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
+                        val bandKey = (spec.minChildTopY / 20f).roundToInt()
+                        var lane = 0
+                        while (true) {
+                            val occupied = usedLanesByBand.getOrPut(bandKey * 100 + lane) { mutableListOf() }
+                            val overlaps = occupied.any { (a, b) ->
+                                spec.busMinX <= b + 8f && spec.busMaxX >= a - 8f
+                            }
+                            if (!overlaps) {
+                                occupied.add(spec.busMinX to spec.busMaxX)
+                                break
+                            }
+                            lane++
+                        }
 
-                data class FamilyBusSpec(
-                    val stemX: Float,
-                    val stemY: Float,
-                    val minChildTopY: Float,
-                    val busMinX: Float,
-                    val busMaxX: Float,
-                    val children: List<PersonEntity>
-                )
+                        val maxBusY = spec.minChildTopY - 10.dp.toPx()
+                        val minBusY = spec.stemY + 10.dp.toPx()
+                        val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
+                        val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                        val branchColor = branchColors[specIndex % branchColors.size]
 
-                val busSpecs = mutableListOf<FamilyBusSpec>()
-                for ((parentIds, children) in familyGroups) {
-                    val parents = parentIds.mapNotNull { personMap[it] }
-                    if (parents.isEmpty() || children.isEmpty()) continue
-
-                    val (stemX, stemY) = if (parents.size >= 2) {
-                        val p1 = parents[0]
-                        val p2 = parents[1]
-                        val midX = (centerX(p1) + centerX(p2)) / 2f
-                        val sameRow = abs(p1.posY - p2.posY) < 10f
-                        if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
-                            val left = if (p1.posX <= p2.posX) p1 else p2
-                            val right = if (p1.posX <= p2.posX) p2 else p1
+                        if (abs(spec.busMaxX - spec.busMinX) > 1f) {
                             drawLine(
-                                color = lineColor.copy(alpha = 0.45f),
-                                start = Offset(avatarRightX(left), avatarCenterY(left)),
-                                end = Offset(avatarLeftX(right), avatarCenterY(right)),
-                                strokeWidth = 1.6.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                pathEffect = fineDash
+                                color = branchColor,
+                                start = Offset(spec.busMinX, busY),
+                                end = Offset(spec.busMaxX, busY),
+                                strokeWidth = strokeWidth,
+                                cap = StrokeCap.Round
                             )
                         }
-                        val startY = if (sameRow) avatarCenterY(p1) else maxOf(topY(p1), topY(p2)) + cardHeightPx
-                        Pair(midX, startY)
-                    } else {
-                        val p = parents[0]
-                        Pair(centerX(p), topY(p) + cardHeightPx - 4.dp.toPx())
-                    }
 
-                    val childXs = children.map { centerX(it) }
-                    busSpecs.add(
-                        FamilyBusSpec(
-                            stemX = stemX,
-                            stemY = stemY,
-                            minChildTopY = children.minOf { topY(it) },
-                            busMinX = minOf(stemX, childXs.min()),
-                            busMaxX = maxOf(stemX, childXs.max()),
-                            children = children
-                        )
-                    )
-                }
-
-                // Assign distinct vertical lanes when two family buses on the same row overlap horizontally
-                val laneSpacing = 12.dp.toPx()
-                val haloWidth = 6.dp.toPx()
-                val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
-                for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
-                    val bandKey = (spec.minChildTopY / 20f).roundToInt()
-                    var lane = 0
-                    while (true) {
-                        val occupied = usedLanesByBand.getOrPut(bandKey * 100 + lane) { mutableListOf() }
-                        val overlaps = occupied.any { (a, b) ->
-                            spec.busMinX <= b + 8f && spec.busMaxX >= a - 8f
-                        }
-                        if (!overlaps) {
-                            occupied.add(spec.busMinX to spec.busMaxX)
-                            break
-                        }
-                        lane++
-                    }
-
-                    val maxBusY = spec.minChildTopY - 10.dp.toPx()
-                    val minBusY = spec.stemY + 10.dp.toPx()
-                    val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
-                    val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
-                    val branchColor = branchColors[specIndex % branchColors.size]
-
-                    // Horizontal bus line across all children (drawn first so vertical stems cross cleanly over)
-                    if (abs(spec.busMaxX - spec.busMinX) > 1f) {
-                        drawLine(
-                            color = branchColor,
-                            start = Offset(spec.busMinX, busY),
-                            end = Offset(spec.busMaxX, busY),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    // Background halo + vertical stem down from parent/couple midpoint to busY
-                    drawLine(
-                        color = backgroundColor,
-                        start = Offset(spec.stemX, spec.stemY + 4.dp.toPx()),
-                        end = Offset(spec.stemX, busY - 2.dp.toPx()),
-                        strokeWidth = haloWidth,
-                        cap = StrokeCap.Butt
-                    )
-                    drawLine(
-                        color = branchColor,
-                        start = Offset(spec.stemX, spec.stemY),
-                        end = Offset(spec.stemX, busY),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round
-                    )
-
-                    // Vertical drops down to each child's avatar top
-                    for (child in spec.children) {
-                        val cx = centerX(child)
-                        val cy = topY(child)
                         drawLine(
                             color = backgroundColor,
-                            start = Offset(cx, busY + 2.dp.toPx()),
-                            end = Offset(cx, cy - 2.dp.toPx()),
+                            start = Offset(spec.stemX, spec.stemY + 4.dp.toPx()),
+                            end = Offset(spec.stemX, busY - 2.dp.toPx()),
                             strokeWidth = haloWidth,
                             cap = StrokeCap.Butt
                         )
                         drawLine(
                             color = branchColor,
-                            start = Offset(cx, busY),
-                            end = Offset(cx, cy),
+                            start = Offset(spec.stemX, spec.stemY),
+                            end = Offset(spec.stemX, busY),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
                         )
+
+                        for (child in spec.children) {
+                            val cx = centerX(child)
+                            val cy = topY(child)
+                            drawLine(
+                                color = backgroundColor,
+                                start = Offset(cx, busY + 2.dp.toPx()),
+                                end = Offset(cx, cy - 2.dp.toPx()),
+                                strokeWidth = haloWidth,
+                                cap = StrokeCap.Butt
+                            )
+                            drawLine(
+                                color = branchColor,
+                                start = Offset(cx, busY),
+                                end = Offset(cx, cy),
+                                strokeWidth = strokeWidth,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
-                }
 
-                // 3. Extended direct relationships (Tante, Großonkel, etc.)
-                for (rel in relationships) {
-                    if (rel.type != RelationshipType.EXTENDED) continue
-                    val from = personMap[rel.fromPersonId] ?: continue
-                    val to = personMap[rel.toPersonId] ?: continue
-                    drawLine(
-                        color = tertiaryColor.copy(alpha = 0.7f),
-                        start = Offset(centerX(from), avatarCenterY(from)),
-                        end = Offset(centerX(to), avatarCenterY(to)),
-                        strokeWidth = 1.8.dp.toPx(),
-                        pathEffect = fineDash,
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
+                    // 3. Extended direct relationships as curved arcs routing cleanly above avatars
+                    for (rel in visibleExtended) {
+                        val from = personMap[rel.fromPersonId] ?: continue
+                        val to = personMap[rel.toPersonId] ?: continue
+                        val x1 = centerX(from)
+                        val y1 = topY(from)
+                        val x2 = centerX(to)
+                        val y2 = topY(to)
+                        val arcLift = (44.dp.toPx() + abs(x2 - x1) * 0.12f).coerceAtMost(110.dp.toPx())
+                        val ctrlX = (x1 + x2) / 2f
+                        val ctrlY = minOf(y1, y2) - arcLift
 
-            // Extended relationship pill labels
-            for (rel in relationships) {
-                if (rel.type != RelationshipType.EXTENDED) continue
-                val from = personMap[rel.fromPersonId] ?: continue
-                val to = personMap[rel.toPersonId] ?: continue
-                val midXDp = (from.posX + to.posX) / 2f + AutoLayoutEngine.CARD_WIDTH / 2f - 42f
-                val midYDp = (from.posY + to.posY) / 2f + AutoLayoutEngine.AVATAR_SIZE / 2f - 12f
-                val label = RelationshipResolver.formatExtendedLabel(
-                    rel,
-                    to.gender,
-                    isOtherTheDescribedTarget = true
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.offset {
-                        IntOffset(
-                            (midXDp * density.density).roundToInt(),
-                            (midYDp * density.density).roundToInt()
+                        val arcPath = Path().apply {
+                            moveTo(x1, y1)
+                            quadraticTo(ctrlX, ctrlY, x2, y2)
+                        }
+                        drawPath(
+                            path = arcPath,
+                            color = tertiaryColor.copy(alpha = 0.85f),
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = fineDash
+                            )
                         )
                     }
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                }
+
+                // Extended relationship pill labels at arc apex
+                for (rel in visibleExtended) {
+                    val from = personMap[rel.fromPersonId] ?: continue
+                    val to = personMap[rel.toPersonId] ?: continue
+                    val x1Dp = from.posX + AutoLayoutEngine.CARD_WIDTH / 2f
+                    val y1Dp = from.posY
+                    val x2Dp = to.posX + AutoLayoutEngine.CARD_WIDTH / 2f
+                    val y2Dp = to.posY
+                    val arcLiftDp = (44f + abs(x2Dp - x1Dp) * 0.12f).coerceAtMost(110f)
+                    val ctrlYDp = minOf(y1Dp, y2Dp) - arcLiftDp
+                    val apexXDp = (x1Dp + x2Dp) / 2f - 40f
+                    val apexYDp = 0.25f * y1Dp + 0.5f * ctrlYDp + 0.25f * y2Dp - 12f
+                    val label = RelationshipResolver.formatExtendedLabel(
+                        rel,
+                        to.gender,
+                        isOtherTheDescribedTarget = true
                     )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                (apexXDp * density.density).roundToInt(),
+                                (apexYDp * density.density).roundToInt()
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            } else {
+                // Mindmap modes: organic curved Bezier branches + optional relationship labels
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    val strokeWidth = 2.2.dp.toPx()
+
+                    fun centerX(p: PersonEntity) = p.posX * density.density + cardWidthPx / 2f
+                    fun avatarCenterY(p: PersonEntity) = p.posY * density.density + avatarSizePx / 2f
+
+                    for ((idx, edge) in mindmapEdges.withIndex()) {
+                        val from = personMap[edge.fromId] ?: continue
+                        val to = personMap[edge.toId] ?: continue
+                        val x1 = centerX(from)
+                        val y1 = avatarCenterY(from)
+                        val x2 = centerX(to)
+                        val y2 = avatarCenterY(to)
+
+                        val color = if (edge.isDashed) {
+                            tertiaryColor.copy(alpha = 0.72f)
+                        } else {
+                            branchColors[idx % branchColors.size]
+                        }
+
+                        val path = Path().apply {
+                            moveTo(x1, y1)
+                            if (viewMode == CanvasViewMode.MINDMAP_HORIZONTAL) {
+                                val midX = (x1 + x2) / 2f
+                                cubicTo(midX, y1, midX, y2, x2, y2)
+                            } else {
+                                val midX = (x1 + x2) / 2f
+                                val midY = (y1 + y2) / 2f
+                                val dx = x2 - x1
+                                val dy = y2 - y1
+                                // Gentle organic curvature perpendicular to segment
+                                val curveOffset = 0.08f
+                                quadraticTo(
+                                    midX - dy * curveOffset,
+                                    midY + dx * curveOffset,
+                                    x2,
+                                    y2
+                                )
+                            }
+                        }
+
+                        drawPath(
+                            path = path,
+                            color = color,
+                            style = Stroke(
+                                width = strokeWidth,
+                                cap = StrokeCap.Round,
+                                pathEffect = if (edge.isDashed) dashEffect else null
+                            )
+                        )
+                    }
+                }
+
+                // Relationship label pills on Focus Mindmap branches
+                for (edge in mindmapEdges) {
+                    val label = edge.label ?: continue
+                    val from = personMap[edge.fromId] ?: continue
+                    val to = personMap[edge.toId] ?: continue
+                    val x1Dp = from.posX + AutoLayoutEngine.CARD_WIDTH / 2f
+                    val y1Dp = from.posY + AutoLayoutEngine.AVATAR_SIZE / 2f
+                    val x2Dp = to.posX + AutoLayoutEngine.CARD_WIDTH / 2f
+                    val y2Dp = to.posY + AutoLayoutEngine.AVATAR_SIZE / 2f
+                    val labelXDp = (x1Dp * 0.42f + x2Dp * 0.58f) - 36f
+                    val labelYDp = (y1Dp * 0.42f + y2Dp * 0.58f) - 11f
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.offset {
+                            IntOffset(
+                                (labelXDp * density.density).roundToInt(),
+                                (labelYDp * density.density).roundToInt()
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
-            // Person nodes (Circular Avatar + Centered Name/Dates below, matching reference image)
+            // Person nodes (Circular Avatar + Centered Name/Dates below)
             for (person in persons) {
-                val isSelected = person.id == selectedPersonId
+                val isSelected = person.id == selectedPersonId ||
+                    (viewMode == CanvasViewMode.MINDMAP_FOCUS && person.id == focusPersonId)
                 val portraitFile = portraitFileProvider(person.photoPath)
 
                 PersonNodeCard(

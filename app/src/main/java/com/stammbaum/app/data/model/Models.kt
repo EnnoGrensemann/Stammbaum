@@ -151,3 +151,10 @@ enum class ThemeMode(val labelDe: String) {
     LIGHT("Hell"),
     DARK("Dunkel")
 }
+
+enum class CanvasViewMode(val labelDe: String) {
+    TREE("Stammbaum"),
+    MINDMAP_FOCUS("Fokus"),
+    MINDMAP_NETWORK("Netz"),
+    MINDMAP_HORIZONTAL("Horizontal")
+}
