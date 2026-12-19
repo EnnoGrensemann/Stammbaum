@@ -19,6 +19,8 @@ import {
   Sun,
   Trash2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { AccessManagerModal } from './components/AccessManagerModal';
 import { FamilyCanvas } from './components/FamilyCanvas';
@@ -577,9 +579,39 @@ export default function App() {
       {/* Bottom-Right FABs */}
       <div className="fab-stack">
         {persons.length > 0 && (
-          <button className="tonal-fab" title="Alles einpassen" onClick={() => fitToScreen()}>
-            <Crosshair size={20} />
-          </button>
+          <>
+            <button
+              className="tonal-fab"
+              title="Hineinzoomen"
+              onClick={() => {
+                const newScale = Math.min(10, scale * 1.25);
+                const ratio = newScale / scale;
+                const cx = window.innerWidth / 2;
+                const cy = window.innerHeight / 2;
+                setScale(newScale);
+                setPan({ x: cx - (cx - pan.x) * ratio, y: cy - (cy - pan.y) * ratio });
+              }}
+            >
+              <ZoomIn size={20} />
+            </button>
+            <button
+              className="tonal-fab"
+              title="Herauszoomen"
+              onClick={() => {
+                const newScale = Math.max(0.05, scale * 0.8);
+                const ratio = newScale / scale;
+                const cx = window.innerWidth / 2;
+                const cy = window.innerHeight / 2;
+                setScale(newScale);
+                setPan({ x: cx - (cx - pan.x) * ratio, y: cy - (cy - pan.y) * ratio });
+              }}
+            >
+              <ZoomOut size={20} />
+            </button>
+            <button className="tonal-fab" title="Alles einpassen" onClick={() => fitToScreen()}>
+              <Crosshair size={20} />
+            </button>
+          </>
         )}
         {canEdit && (
           <button className="primary-fab" onClick={() => setEditingPerson(null)}>

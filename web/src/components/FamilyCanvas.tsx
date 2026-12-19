@@ -54,7 +54,9 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
   onCanvasTap,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number; moved: boolean } | null>(null);
+  const pinchRef = useRef<{ dist: number; scale: number; panX: number; panY: number; midX: number; midY: number } | null>(null);
 
   const personMap = new Map(persons.map((p) => [p.id, p]));
   const firstDeg = computeFirstDegreeComponents(persons, relationships);
@@ -66,7 +68,6 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
   const avatarRightX = (p: PositionedPerson) => centerX(p) + AVATAR_SIZE / 2;
 
   const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const cx = e.clientX - rect.left;
@@ -81,13 +82,55 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      dragRef.current = null;
+      const pts = Array.from(pointersRef.current.values());
+      const rect = containerRef.current?.getBoundingClientRect();
+      const ox = rect?.left ?? 0;
+      const oy = rect?.top ?? 0;
+      const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      pinchRef.current = {
+        dist,
+        scale,
+        panX: pan.x,
+        panY: pan.y,
+        midX: (pts[0].x + pts[1].x) / 2 - ox,
+        midY: (pts[0].y + pts[1].y) / 2 - oy,
+      };
+      return;
+    }
     if ((e.target as HTMLElement).closest('[data-node-card="true"]')) return;
     if ((e.target as HTMLElement).closest('[data-edge-hit="true"]')) return;
     dragRef.current = { startX: e.clientX, startY: e.clientY, panX: pan.x, panY: pan.y, moved: false };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture not supported
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const pts = Array.from(pointersRef.current.values());
+      const rect = containerRef.current?.getBoundingClientRect();
+      const ox = rect?.left ?? 0;
+      const oy = rect?.top ?? 0;
+      const newDist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const newMidX = (pts[0].x + pts[1].x) / 2 - ox;
+      const newMidY = (pts[0].y + pts[1].y) / 2 - oy;
+      const p0 = pinchRef.current;
+      const newScale = Math.min(10, Math.max(0.05, p0.scale * (newDist / p0.dist)));
+      const ratio = newScale / p0.scale;
+      onTransformChange(newScale, {
+        x: newMidX - (p0.midX - p0.panX) * ratio,
+        y: newMidY - (p0.midY - p0.panY) * ratio,
+      });
+      return;
+    }
     const d = dragRef.current;
     if (!d) return;
     const dx = e.clientX - d.startX;
@@ -96,7 +139,11 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
     onTransformChange(scale, { x: d.panX + dx, y: d.panY + dy });
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
     const d = dragRef.current;
     dragRef.current = null;
     if (d && !d.moved) onCanvasTap();
@@ -391,6 +438,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       style={{
         position: 'relative',
         width: '100%',
