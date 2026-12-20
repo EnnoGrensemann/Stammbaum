@@ -112,9 +112,9 @@ fun FamilyTreeCanvas(
     val branchColors = remember(lineColor, partnerColor, secondaryColor, tertiaryColor) {
         listOf(
             lineColor,
-            secondaryColor.copy(alpha = 0.85f),
-            tertiaryColor.copy(alpha = 0.85f),
-            partnerColor.copy(alpha = 0.75f)
+            secondaryColor,
+            tertiaryColor,
+            partnerColor
         )
     }
 
@@ -158,26 +158,12 @@ fun FamilyTreeCanvas(
                                 for (step in 1..19) {
                                     val t = step / 20f
                                     val omt = 1f - t
-                                    val px: Float
-                                    val py: Float
-                                    if (currentViewMode == CanvasViewMode.MINDMAP_HORIZONTAL) {
-                                        val midX = (x1 + x2) / 2f
-                                        px = omt * omt * omt * x1 +
-                                            3f * omt * omt * t * midX +
-                                            3f * omt * t * t * midX +
-                                            t * t * t * x2
-                                        py = omt * omt * omt * y1 +
-                                            3f * omt * omt * t * y1 +
-                                            3f * omt * t * t * y2 +
-                                            t * t * t * y2
-                                    } else {
-                                        val midX = (x1 + x2) / 2f
-                                        val midY = (y1 + y2) / 2f
-                                        val cx = midX - (y2 - y1) * 0.08f
-                                        val cy = midY + (x2 - x1) * 0.08f
-                                        px = omt * omt * x1 + 2f * omt * t * cx + t * t * x2
-                                        py = omt * omt * y1 + 2f * omt * t * cy + t * t * y2
-                                    }
+                                    val midX = (x1 + x2) / 2f
+                                    val midY = (y1 + y2) / 2f
+                                    val cx = midX - (y2 - y1) * 0.08f
+                                    val cy = midY + (x2 - x1) * 0.08f
+                                    val px = omt * omt * x1 + 2f * omt * t * cx + t * t * x2
+                                    val py = omt * omt * y1 + 2f * omt * t * cy + t * t * y2
                                     val d = hypot(worldX - px, worldY - py)
                                     if (d < bestDist) {
                                         bestDist = d
@@ -345,8 +331,7 @@ fun FamilyTreeCanvas(
                         )
                     }
 
-                    // Sort specs so branch colors are deterministic and R28 can match MARRIED lines to branch colors
-                    val sortedBusSpecs = busSpecs.sortedBy { it.busMaxX - it.busMinX }
+                    val sortedBusSpecs = busSpecs
                     val coupleBranchColor = mutableMapOf<Set<String>, androidx.compose.ui.graphics.Color>()
                     for ((specIndex, spec) in sortedBusSpecs.withIndex()) {
                         val branchColor = branchColors[specIndex % branchColors.size]
@@ -538,40 +523,53 @@ fun FamilyTreeCanvas(
                         }
                     }
 
-                    // R21: Separate parallel vertical segments from different families
+                    // R21: Separate parallel vertical segments from different families via middle jog (matches Webapp)
+                    val extraVSegs = mutableListOf<VSeg>()
+                    val removedVIndices = mutableSetOf<Int>()
+                    val jogOffset = 12.dp.toPx()
                     for (i in vSegs.indices) {
                         val v = vSegs[i]
                         val vTop = minOf(v.y1, v.y2)
                         val vBot = maxOf(v.y1, v.y2)
-                        fun isVClear(cx: Float): Boolean {
-                            for (j in 0 until i) {
-                                val o = vSegs[j]
-                                if (o.familyId != v.familyId &&
-                                    abs(o.x - cx) < minLineGap &&
-                                    vTop < maxOf(o.y1, o.y2) - 4f &&
-                                    vBot > minOf(o.y1, o.y2) + 4f
-                                ) return false
-                            }
-                            return true
+                        if (vBot - vTop <= 28.dp.toPx()) continue
+                        val overlapsParallel = (0 until i).any { j ->
+                            if (j in removedVIndices) return@any false
+                            val o = vSegs[j]
+                            o.familyId != v.familyId &&
+                                abs(o.x - v.x) < minLineGap &&
+                                vBot > minOf(o.y1, o.y2) + 16.dp.toPx() &&
+                                vTop < maxOf(o.y1, o.y2) - 16.dp.toPx()
                         }
-                        if (!isVClear(v.x)) {
-                            val origX = v.x
-                            var newX = origX
+                        if (overlapsParallel) {
+                            val jogTop = vTop + jogOffset
+                            val jogBot = vBot - jogOffset
+                            fun isJogClear(cx: Float): Boolean = vSegs.withIndex().none { (j, o) ->
+                                j != i && j !in removedVIndices &&
+                                    abs(o.x - cx) < minLineGap &&
+                                    jogBot > minOf(o.y1, o.y2) + 4f &&
+                                    jogTop < maxOf(o.y1, o.y2) - 4f
+                            }
+                            var clearX = v.x
                             for (step in 1..6) {
                                 val delta = step * minLineGap
-                                if (isVClear(origX - delta)) { newX = origX - delta; break }
-                                if (isVClear(origX + delta)) { newX = origX + delta; break }
+                                if (isJogClear(v.x - delta)) { clearX = v.x - delta; break }
+                                if (isJogClear(v.x + delta)) { clearX = v.x + delta; break }
                             }
-                            if (newX != origX) {
-                                v.x = newX
-                                for (h in hSegs) {
-                                    if (h.familyId == v.familyId && (abs(h.y - v.y1) < 2f || abs(h.y - v.y2) < 2f)) {
-                                        h.x1 = minOf(h.x1, newX)
-                                        h.x2 = maxOf(h.x2, newX)
-                                    }
-                                }
+                            if (abs(clearX - v.x) >= 1f) {
+                                removedVIndices.add(i)
+                                extraVSegs.add(VSeg(v.x, vTop, jogTop, v.color, v.familyId))
+                                hSegs.add(HSeg(jogTop, minOf(v.x, clearX), maxOf(v.x, clearX), v.color, v.familyId))
+                                extraVSegs.add(VSeg(clearX, jogTop, jogBot, v.color, v.familyId))
+                                hSegs.add(HSeg(jogBot, minOf(v.x, clearX), maxOf(v.x, clearX), v.color, v.familyId))
+                                extraVSegs.add(VSeg(v.x, jogBot, vBot, v.color, v.familyId))
                             }
                         }
+                    }
+                    if (removedVIndices.isNotEmpty()) {
+                        val kept = vSegs.filterIndexed { idx, _ -> idx !in removedVIndices }
+                        vSegs.clear()
+                        vSegs.addAll(kept)
+                        vSegs.addAll(extraVSegs)
                     }
 
                     // Draw horizontal bus segments
@@ -599,7 +597,7 @@ fun FamilyTreeCanvas(
                     }
 
                     // Draw vertical segments with bridge-hop arcs over unconnected horizontal crossings
-                    val hopR = 6.dp.toPx()
+                    val hopR = 7.dp.toPx()
                     for (v in vSegs) {
                         val yTop = minOf(v.y1, v.y2)
                         val yBot = maxOf(v.y1, v.y2)
@@ -764,22 +762,17 @@ fun FamilyTreeCanvas(
 
                         val path = Path().apply {
                             moveTo(x1, y1)
-                            if (viewMode == CanvasViewMode.MINDMAP_HORIZONTAL) {
-                                val midX = (x1 + x2) / 2f
-                                cubicTo(midX, y1, midX, y2, x2, y2)
-                            } else {
-                                val midX = (x1 + x2) / 2f
-                                val midY = (y1 + y2) / 2f
-                                val dx = x2 - x1
-                                val dy = y2 - y1
-                                val curveOffset = 0.08f
-                                quadraticTo(
-                                    midX - dy * curveOffset,
-                                    midY + dx * curveOffset,
-                                    x2,
-                                    y2
-                                )
-                            }
+                            val midX = (x1 + x2) / 2f
+                            val midY = (y1 + y2) / 2f
+                            val dx = x2 - x1
+                            val dy = y2 - y1
+                            val curveOffset = 0.08f
+                            quadraticTo(
+                                midX - dy * curveOffset,
+                                midY + dx * curveOffset,
+                                x2,
+                                y2
+                            )
                         }
 
                         if (isOnPath || isSelectedEdge) {
@@ -848,8 +841,7 @@ fun FamilyTreeCanvas(
                 val isInPath = viewMode != CanvasViewMode.TREE && person.id in highlightedPathNodes
                 val isSelected = person.id == selectedPersonId ||
                     isPathEndpoint ||
-                    isInPath ||
-                    (viewMode == CanvasViewMode.MINDMAP_FOCUS && person.id == focusPersonId)
+                    isInPath
                 val nodeAlpha = if (hasActivePath && !isInPath && !isPathEndpoint) 0.22f else 1f
                 val portraitFile = portraitFileProvider(person.photoPath)
 
@@ -942,18 +934,6 @@ private fun PersonNodeCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
-
-        if (!person.birthName.isNullOrBlank()) {
-            Text(
-                text = "geb. ${person.birthName}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
 
         if (person.displayLifeSpan.isNotEmpty()) {
             Text(

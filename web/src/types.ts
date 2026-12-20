@@ -1,6 +1,6 @@
 export type Gender = 'FEMALE' | 'MALE' | 'DIVERSE' | 'UNSPECIFIED';
 export type RelationshipType = 'PARENT_CHILD' | 'PARTNERSHIP' | 'EXTENDED';
-export type CanvasViewMode = 'TREE' | 'MINDMAP_FOCUS' | 'MINDMAP_NETWORK' | 'MINDMAP_HORIZONTAL';
+export type CanvasViewMode = 'TREE' | 'MINDMAP_NETWORK';
 export type UserRole = 'admin' | 'editor' | 'viewer';
 
 export interface FlexibleDate {

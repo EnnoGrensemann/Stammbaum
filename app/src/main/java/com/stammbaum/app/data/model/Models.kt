@@ -154,7 +154,5 @@ enum class ThemeMode(val labelDe: String) {
 
 enum class CanvasViewMode(val labelDe: String) {
     TREE("Stammbaum"),
-    MINDMAP_FOCUS("Fokus"),
-    MINDMAP_NETWORK("Netz"),
-    MINDMAP_HORIZONTAL("Horizontal")
+    MINDMAP_NETWORK("Netz")
 }

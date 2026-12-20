@@ -63,7 +63,6 @@ fun PersonDetailSheet(
     onQuickLinkExisting: (QuickRelationKind) -> Unit,
     onSelectRelatedPerson: (PersonEntity) -> Unit,
     onDeleteRelationship: (String) -> Unit,
-    onFocusInMindmap: (PersonEntity) -> Unit = {},
     onStartPathFrom: (PersonEntity) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -140,34 +139,17 @@ fun PersonDetailSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            OutlinedButton(
+                onClick = { onStartPathFrom(person) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                FilledTonalButton(
-                    onClick = { onFocusInMindmap(person) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CenterFocusStrong,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Mindmap-Fokus", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = { onStartPathFrom(person) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Timeline,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Weg zu…", maxLines = 1)
-                }
+                Icon(
+                    imageVector = Icons.Outlined.Timeline,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Weg zu…", maxLines = 1)
             }
 
             Spacer(modifier = Modifier.height(16.dp))

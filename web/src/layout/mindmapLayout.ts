@@ -37,7 +37,7 @@ function describeRelationship(rel: Relationship, personMap: Map<string, Person>)
 
 export function computeMindmapLayout(
   mode: CanvasViewMode,
-  focusPersonId: string | null,
+  _focusPersonId: string | null,
   persons: Person[],
   relationships: Relationship[],
   rules: TreeRules = DEFAULT_TREE_RULES,
@@ -47,14 +47,7 @@ export function computeMindmapLayout(
   if (mode === 'TREE') {
     return { persons: layoutTree(persons, relationships, rules, manualOrder), edges: [], focusId: null };
   }
-  if (mode === 'MINDMAP_FOCUS') {
-    const effectiveFocus = persons.find((p) => p.id === focusPersonId)?.id ?? persons[0].id;
-    return layoutFocusRadial(effectiveFocus, persons, relationships);
-  }
-  if (mode === 'MINDMAP_NETWORK') {
-    return layoutForceNetwork(persons, relationships);
-  }
-  return layoutHorizontalTree(persons, relationships);
+  return layoutForceNetwork(persons, relationships);
 }
 
 function layoutFocusRadial(

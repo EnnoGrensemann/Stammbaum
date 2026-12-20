@@ -9,7 +9,6 @@ import com.stammbaum.app.domain.AutoLayoutEngine
 import com.stammbaum.app.domain.MindmapLayoutEngine
 import org.junit.Test
 import kotlin.math.abs
-import kotlin.math.hypot
 
 class MindmapLayoutEngineTest {
 
@@ -33,7 +32,7 @@ class MindmapLayoutEngineTest {
     }
 
     @Test
-    fun treeModeReturnsInputPersonsWithoutEdges() {
+    fun treeModeComputesTreeLayoutWithoutEdges() {
         val (persons, rels) = sampleFamily()
         val result = MindmapLayoutEngine.compute(
             mode = CanvasViewMode.TREE,
@@ -41,29 +40,8 @@ class MindmapLayoutEngineTest {
             persons = persons,
             relationships = rels
         )
-        assertThat(result.persons).isEqualTo(persons)
+        assertThat(result.persons.map { it.id }.toSet()).isEqualTo(persons.map { it.id }.toSet())
         assertThat(result.edges).isEmpty()
-    }
-
-    @Test
-    fun focusRadialPlacesFocusAtCenterAndDirectRelativesOnInnerRing() {
-        val (persons, rels) = sampleFamily()
-        val result = MindmapLayoutEngine.compute(
-            mode = CanvasViewMode.MINDMAP_FOCUS,
-            focusPersonId = "enno",
-            persons = persons,
-            relationships = rels
-        )
-        val byId = result.persons.associateBy { it.id }
-        val focus = byId.getValue("enno")
-        assertThat(focus.posX).isEqualTo(0f)
-        assertThat(focus.posY).isEqualTo(0f)
-
-        val distEwald = hypot(byId.getValue("ewald").posX.toDouble(), byId.getValue("ewald").posY.toDouble())
-        val distAlger = hypot(byId.getValue("alger").posX.toDouble(), byId.getValue("alger").posY.toDouble())
-        assertThat(distEwald).isGreaterThan(100.0)
-        assertThat(distAlger).isGreaterThan(distEwald)
-        assertThat(result.edges.any { it.fromId == "enno" && it.toId == "tomke" }).isTrue()
     }
 
     @Test
@@ -86,21 +64,6 @@ class MindmapLayoutEngineTest {
                 assertThat(dx >= AutoLayoutEngine.CARD_WIDTH || dy >= AutoLayoutEngine.CARD_HEIGHT).isTrue()
             }
         }
-    }
-
-    @Test
-    fun horizontalTreeAdvancesGenerationsLeftToRight() {
-        val (persons, rels) = sampleFamily()
-        val result = MindmapLayoutEngine.compute(
-            mode = CanvasViewMode.MINDMAP_HORIZONTAL,
-            focusPersonId = "enno",
-            persons = persons,
-            relationships = rels
-        )
-        val byId = result.persons.associateBy { it.id }
-        assertThat(byId.getValue("enno").posX).isGreaterThan(byId.getValue("ewald").posX)
-        assertThat(byId.getValue("enno").posX).isGreaterThan(byId.getValue("christa").posX)
-        assertThat(result.edges).isNotEmpty()
     }
 
     @Test

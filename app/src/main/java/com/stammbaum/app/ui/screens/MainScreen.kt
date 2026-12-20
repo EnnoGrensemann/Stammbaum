@@ -122,17 +122,21 @@ fun MainScreen(viewModel: StammbaumViewModel) {
         }
     }
 
+    val manualOrder by viewModel.manualOrder.collectAsStateWithLifecycle()
+
     val layoutResult = remember(
         state.viewMode,
         state.focusPersonId,
         state.persons,
-        state.relationships
+        state.relationships,
+        manualOrder
     ) {
         MindmapLayoutEngine.compute(
             mode = state.viewMode,
             focusPersonId = state.focusPersonId,
             persons = state.persons,
-            relationships = state.relationships
+            relationships = state.relationships,
+            manualOrder = manualOrder
         )
     }
 
@@ -868,12 +872,12 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                 ) {
                                     Text("Partner", style = MaterialTheme.typography.labelMedium)
                                 }
-                            }
-                            TextButton(
-                                onClick = { viewModel.resetManualOrder() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                            ) {
-                                Text("Zurücksetzen", style = MaterialTheme.typography.labelMedium)
+                                TextButton(
+                                    onClick = { viewModel.resetManualOrderForPerson(sortTarget.id) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Zurücksetzen", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -943,9 +947,6 @@ fun MainScreen(viewModel: StammbaumViewModel) {
             },
             onDeleteRelationship = { relId ->
                 viewModel.deleteRelationship(relId)
-            },
-            onFocusInMindmap = { person ->
-                viewModel.focusInMindmap(person.id)
             },
             onStartPathFrom = { person ->
                 viewModel.startPathFrom(person.id)

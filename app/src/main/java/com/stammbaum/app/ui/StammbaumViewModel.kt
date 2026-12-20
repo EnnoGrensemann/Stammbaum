@@ -75,7 +75,7 @@ data class StammbaumUiState(
     val selectedPersonId: String? = null,
     val searchQuery: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val githubToken: String = "",
     val viewMode: CanvasViewMode = CanvasViewMode.TREE,
     val focusPersonId: String? = null,
@@ -221,7 +221,7 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch { _messages.emit("Kein Partner zum Tauschen gefunden") }
             return
         }
-        val coupleKey = listOf(p1.id, p2.id).sorted().joinToString("|")
+        val coupleKey = listOf(p1.id, p2.id).sorted().joinToString("::")
         val flipped = if (p1.posX <= p2.posX) p2.id to p1.id else p1.id to p2.id
         val current = cloudSync.manualOrder.value
         val newCouples = current.coupleOrder.toMutableMap().apply { put(coupleKey, flipped) }
@@ -232,12 +232,17 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun resetManualOrder() {
-        val empty = com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder()
+    fun resetManualOrderForPerson(personId: String) {
+        val current = cloudSync.manualOrder.value
+        val newRanks = current.siblingRank.toMutableMap().apply { remove(personId) }
+        val newCouples = current.coupleOrder.filter { (key, pair) ->
+            !key.split("::").contains(personId) && pair.first != personId && pair.second != personId
+        }
+        val updated = current.copy(siblingRank = newRanks, coupleOrder = newCouples)
         viewModelScope.launch {
-            cloudSync.saveManualOrder(empty)
-            repo.recomputeAndSaveLayout(empty)
-            _messages.emit("Sortierung zurückgesetzt")
+            cloudSync.saveManualOrder(updated)
+            repo.recomputeAndSaveLayout(updated)
+            _messages.emit("Sortierung für ausgewählte Person zurückgesetzt")
         }
     }
 
@@ -293,14 +298,6 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
             pathModeActive = if (mode == CanvasViewMode.TREE) false else _canvasPrefs.value.pathModeActive,
             pathStartId = if (mode == CanvasViewMode.TREE) null else _canvasPrefs.value.pathStartId,
             pathEndId = if (mode == CanvasViewMode.TREE) null else _canvasPrefs.value.pathEndId
-        )
-    }
-
-    fun focusInMindmap(personId: String) {
-        _selectedPersonId.value = null
-        _canvasPrefs.value = _canvasPrefs.value.copy(
-            viewMode = CanvasViewMode.MINDMAP_FOCUS,
-            focusPersonId = personId
         )
     }
 

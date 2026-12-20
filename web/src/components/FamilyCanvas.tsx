@@ -666,17 +666,11 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       const opacity = isOnPath || isSel ? 1 : hasPath ? 0.14 : 0.82;
       const width = isOnPath ? 4.2 : isSel ? 3.8 : 2.2;
 
-      let d = '';
-      if (viewMode === 'MINDMAP_HORIZONTAL') {
-        const midX = (x1 + x2) / 2;
-        d = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
-      } else {
-        const midX = (x1 + x2) / 2;
-        const midY = (y1 + y2) / 2;
-        const cx = midX - (y2 - y1) * 0.08;
-        const cy = midY + (x2 - x1) * 0.08;
-        d = `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
-      }
+      const midX = (x1 + x2) / 2;
+      const midY = (y1 + y2) / 2;
+      const cx = midX - (y2 - y1) * 0.08;
+      const cy = midY + (x2 - x1) * 0.08;
+      const d = `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`;
 
       const lx = x1 * 0.42 + x2 * 0.58;
       const ly = y1 * 0.42 + y2 * 0.58;
@@ -778,8 +772,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
           const isSelected =
             person.id === selectedPersonId ||
             isPathEnd ||
-            isInPath ||
-            (viewMode === 'MINDMAP_FOCUS' && person.id === focusPersonId);
+            isInPath;
           const opacity = hasActivePath && !isInPath && !isPathEnd ? 0.22 : 1;
           const photo = portraits.get(person.id);
           const initials = `${person.firstName.trim()[0] ?? ''}${person.lastName.trim()[0] ?? ''}`.toUpperCase() || '?';

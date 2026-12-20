@@ -51,11 +51,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: Stammbaum v1.2.0
+          tag_name: v1.2.1
+          name: Stammbaum v1.2.1
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.2.0).
-            - Neu: Finalisierte Stammbaum-Layout- & Zeichenregeln (u. a. abgerundete Ecken, parallele Linienabstände, einheitliche Zweigfarben für Ehepartner, optimierte Seiten- und Ausweichsortierung)
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.2.1).
+            - Neu: Android-App optisch & beim Layout/Linienrouting vollständig an die Web-App angeglichen (Farben, Live-Layout, parallele Linien-Jogs, einheitliche Karten)
+            - Neu: Ansichten „Fokus“ und „Horizontal“ entfernt (fokus auf Stammbaum & Netz)
+            - Neu: Manuelles Sortieren lässt sich jetzt gezielt nur für die ausgewählte Person zurücksetzen (und Partner-Reihenfolge-Sync gefixt)
             - Neu: „Sortieren“-Modus in Stammbaum-Ansicht (Geschwister nach links/rechts tauschen & Partner-Reihenfolge tauschen) mit Echtzeit-Cloud-Sync zwischen Android-App & Web-App
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)

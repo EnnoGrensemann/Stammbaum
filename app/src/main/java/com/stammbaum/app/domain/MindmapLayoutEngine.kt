@@ -37,19 +37,24 @@ object MindmapLayoutEngine {
 
     fun compute(
         mode: CanvasViewMode,
-        focusPersonId: String?,
+        @Suppress("UNUSED_PARAMETER") focusPersonId: String?,
         persons: List<PersonEntity>,
-        relationships: List<RelationshipEntity>
+        relationships: List<RelationshipEntity>,
+        manualOrder: AutoLayoutEngine.ManualLayoutOrder = AutoLayoutEngine.ManualLayoutOrder()
     ): MindmapLayoutResult {
         if (persons.isEmpty()) return MindmapLayoutResult(emptyList(), emptyList(), null)
         return when (mode) {
-            CanvasViewMode.TREE -> MindmapLayoutResult(persons, emptyList(), null)
-            CanvasViewMode.MINDMAP_FOCUS -> {
-                val effectiveFocus = persons.firstOrNull { it.id == focusPersonId }?.id ?: persons.first().id
-                layoutFocusRadial(effectiveFocus, persons, relationships)
-            }
+            CanvasViewMode.TREE -> MindmapLayoutResult(
+                persons = AutoLayoutEngine.layout(
+                    persons = persons,
+                    relationships = relationships,
+                    forceAll = true,
+                    manualOrder = manualOrder
+                ),
+                edges = emptyList(),
+                focusId = null
+            )
             CanvasViewMode.MINDMAP_NETWORK -> layoutForceNetwork(persons, relationships)
-            CanvasViewMode.MINDMAP_HORIZONTAL -> layoutHorizontalTree(persons, relationships)
         }
     }
 

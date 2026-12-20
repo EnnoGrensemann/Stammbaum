@@ -49,9 +49,7 @@ import { DEFAULT_TREE_RULES, EMPTY_MANUAL_ORDER, ManualLayoutOrder } from './typ
 
 const VIEW_MODES: { id: CanvasViewMode; label: string }[] = [
   { id: 'TREE', label: 'Stammbaum' },
-  { id: 'MINDMAP_FOCUS', label: 'Fokus' },
   { id: 'MINDMAP_NETWORK', label: 'Netz' },
-  { id: 'MINDMAP_HORIZONTAL', label: 'Horizontal' },
 ];
 
 export default function App() {
@@ -691,15 +689,28 @@ export default function App() {
                 >
                   <ArrowLeftRight size={14} /> Partner
                 </button>
+                <button
+                  className="icon-btn"
+                  title="Manuelle Sortierung für ausgewählte Person zurücksetzen"
+                  onClick={() => {
+                    const nextSiblingRank = { ...manualOrder.siblingRank };
+                    delete nextSiblingRank[sortSelectedId];
+                    const nextCoupleOrder: Record<string, [string, string]> = {};
+                    for (const [k, v] of Object.entries(manualOrder.coupleOrder)) {
+                      if (!k.split('::').includes(sortSelectedId) && v[0] !== sortSelectedId && v[1] !== sortSelectedId) {
+                        nextCoupleOrder[k] = v;
+                      }
+                    }
+                    saveManualOrder({
+                      siblingRank: nextSiblingRank,
+                      coupleOrder: nextCoupleOrder,
+                    });
+                  }}
+                >
+                  <RotateCcw size={16} />
+                </button>
               </>
             )}
-            <button
-              className="icon-btn"
-              title="Alle manuellen Positionen zurücksetzen"
-              onClick={() => saveManualOrder(EMPTY_MANUAL_ORDER)}
-            >
-              <RotateCcw size={16} />
-            </button>
             <button
               className="icon-btn"
               title="Sortieren beenden"
@@ -871,11 +882,6 @@ export default function App() {
           onDelete={handleDeletePerson}
           onSelectPerson={(id) => setSelectedPersonId(id)}
           onDeleteRelationship={handleDeleteRelationship}
-          onFocusInMindmap={(id) => {
-            setSelectedPersonId(null);
-            setViewMode('MINDMAP_FOCUS');
-            setFocusPersonId(id);
-          }}
           onStartPathFrom={(id) => {
             setSelectedPersonId(null);
             if (viewMode === 'TREE') setViewMode('MINDMAP_NETWORK');

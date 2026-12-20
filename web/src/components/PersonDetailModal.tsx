@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { X, Edit2, Trash2, Crosshair, GitCommitHorizontal } from 'lucide-react';
+import { X, Edit2, Trash2, GitCommitHorizontal } from 'lucide-react';
 import { resolveRelationsForPerson } from '../layout/relationshipResolver';
 import { displayLifeSpan, fullNameOf, Person, Relationship, RelationshipType } from '../types';
 
@@ -14,7 +14,6 @@ interface PersonDetailModalProps {
   onDelete: (person: Person) => void;
   onSelectPerson: (personId: string) => void;
   onDeleteRelationship: (relId: string) => void;
-  onFocusInMindmap: (personId: string) => void;
   onStartPathFrom: (personId: string) => void;
   onLinkMultiple: (
     targetIds: string[],
@@ -50,7 +49,6 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
   onDelete,
   onSelectPerson,
   onDeleteRelationship,
-  onFocusInMindmap,
   onStartPathFrom,
   onLinkMultiple,
 }) => {
@@ -156,9 +154,6 @@ export const PersonDetailModal: React.FC<PersonDetailModalProps> = ({
         )}
 
         <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-          <button className="btn" style={{ flex: 1 }} onClick={() => onFocusInMindmap(person.id)}>
-            <Crosshair size={16} /> Mindmap-Fokus
-          </button>
           <button className="btn" style={{ flex: 1 }} onClick={() => onStartPathFrom(person.id)}>
             <GitCommitHorizontal size={16} /> Weg zu…
           </button>
