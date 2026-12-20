@@ -299,6 +299,9 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
           );
         }
         stemY = sameRow ? avatarCenterY(p1) : Math.max(topY(p1), topY(p2)) + CARD_HEIGHT;
+        if (sameRow) {
+          jDots.push({ x: stemX, y: stemY, color });
+        }
       } else {
         stemX = centerX(parents[0]);
         stemY = topY(parents[0]) + CARD_HEIGHT - 4;
@@ -335,14 +338,19 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
         const rawBusY = Math.min(minChildTopY - 10, Math.max(stemY + 10, minChildTopY - VERTICAL_GAP * 0.3 - lane * 12));
         const busY = adjustBusYForCards(rawBusY, minX, maxX, familyIds);
 
-        if (Math.abs(maxX - minX) > 1) {
+        const hasBus = Math.abs(maxX - minX) > 1;
+        if (hasBus) {
           hSegs.push({ key, y: busY, x1: minX, x2: maxX, color });
-          jDots.push({ x: stemX, y: busY, color });
+          const stemIsInterior = stemX > minX + 2 && stemX < maxX - 2;
+          const stemMeetsChild = childXs.some((cx) => Math.abs(cx - stemX) <= 2);
+          if (stemIsInterior || stemMeetsChild) {
+            jDots.push({ x: stemX, y: busY, color });
+          }
         }
         addVerticalAvoidingCards(key, stemX, stemY, busY, color, familyIds);
         for (const ch of children) {
           const cx = centerX(ch);
-          if (children.length > 1 && cx > minX + 2 && cx < maxX - 2) {
+          if (hasBus && cx > minX + 2 && cx < maxX - 2 && Math.abs(cx - stemX) > 2) {
             jDots.push({ x: cx, y: busY, color });
           }
           addVerticalAvoidingCards(key, cx, busY, topY(ch), color, familyIds);
@@ -363,7 +371,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       />
     ));
 
-    // Render vertical segments with small semicircle bridge-hop arcs at unconnected horizontal crossings
+    // Render vertical segments with semicircle bridge-hop arcs at unconnected horizontal crossings
     const hopR = 7;
     const vEls = vSegs.map((v, i) => {
       const crossings = hSegs
@@ -386,9 +394,22 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
         );
       }
 
-      let d = `M ${v.x} ${v.y1}`;
+      const clusters: Array<[number, number]> = [];
       for (const cy of crossings) {
-        d += ` L ${v.x} ${cy - hopR} A ${hopR} ${hopR} 0 0 1 ${v.x} ${cy + hopR}`;
+        const last = clusters[clusters.length - 1];
+        if (last && cy - last[1] <= hopR * 2.6) {
+          last[1] = cy;
+        } else {
+          clusters.push([cy, cy]);
+        }
+      }
+
+      let d = `M ${v.x} ${v.y1}`;
+      for (const [cStart, cEnd] of clusters) {
+        const topArc = cStart - hopR;
+        const botArc = cEnd + hopR;
+        const r = (botArc - topArc) / 2;
+        d += ` L ${v.x} ${topArc} A ${r} ${r} 0 0 1 ${v.x} ${botArc}`;
       }
       d += ` L ${v.x} ${v.y2}`;
       return (

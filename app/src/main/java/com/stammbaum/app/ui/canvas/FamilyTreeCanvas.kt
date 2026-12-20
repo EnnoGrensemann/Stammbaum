@@ -332,7 +332,8 @@ fun FamilyTreeCanvas(
                         val busMaxX: Float,
                         val children: List<PersonEntity>,
                         val parentIds: Set<String>,
-                        val childIds: Set<String>
+                        val childIds: Set<String>,
+                        val hasParentBar: Boolean
                     )
 
                     val busSpecs = mutableListOf<FamilyBusSpec>()
@@ -341,11 +342,13 @@ fun FamilyTreeCanvas(
                         val parents = parentIds.mapNotNull { personMap[it] }
                         if (parents.isEmpty() || children.isEmpty()) continue
 
+                        var hasParentBar = false
                         val (stemX, stemY) = if (parents.size >= 2) {
                             val p1 = parents[0]
                             val p2 = parents[1]
                             val midX = (centerX(p1) + centerX(p2)) / 2f
                             val sameRow = abs(p1.posY - p2.posY) < 10f
+                            hasParentBar = sameRow
                             if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
                                 val left = if (p1.posX <= p2.posX) p1 else p2
                                 val right = if (p1.posX <= p2.posX) p2 else p1
@@ -375,7 +378,8 @@ fun FamilyTreeCanvas(
                                 busMaxX = maxOf(stemX, childXs.max()),
                                 children = children,
                                 parentIds = parents.map { it.id }.toSet(),
-                                childIds = children.map { it.id }.toSet()
+                                childIds = children.map { it.id }.toSet(),
+                                hasParentBar = hasParentBar
                             )
                         )
                     }
@@ -457,6 +461,9 @@ fun FamilyTreeCanvas(
                     for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
                         val branchColor = branchColors[specIndex % branchColors.size]
                         val skipIds = spec.parentIds + spec.childIds
+                        if (spec.hasParentBar) {
+                            jDots.add(JDot(spec.stemX, spec.stemY, branchColor))
+                        }
                         if (spec.minChildTopY <= spec.stemY + 8f) {
                             for (child in spec.children) {
                                 val cx = centerX(child)
@@ -467,9 +474,6 @@ fun FamilyTreeCanvas(
                                 addVerticalAvoidingCards(midX, spec.stemY, entryY, branchColor, specIndex, skipIds)
                                 hSegs.add(HSeg(entryY, minOf(midX, cx), maxOf(midX, cx), branchColor, specIndex))
                                 addVerticalAvoidingCards(cx, entryY, cy, branchColor, specIndex, skipIds)
-                            }
-                            if (spec.children.size > 1) {
-                                jDots.add(JDot(spec.stemX, spec.stemY, branchColor))
                             }
                             continue
                         }
@@ -497,18 +501,20 @@ fun FamilyTreeCanvas(
                         val hasBus = abs(spec.busMaxX - spec.busMinX) > 1f
                         if (hasBus) {
                             hSegs.add(HSeg(busY, spec.busMinX, spec.busMaxX, branchColor, specIndex))
+                            val stemIsInterior = spec.stemX > spec.busMinX + 2f && spec.stemX < spec.busMaxX - 2f
+                            val stemMeetsChild = spec.children.any { abs(centerX(it) - spec.stemX) <= 2f }
+                            if (stemIsInterior || stemMeetsChild) {
+                                jDots.add(JDot(spec.stemX, busY, branchColor))
+                            }
                         }
 
                         addVerticalAvoidingCards(spec.stemX, spec.stemY, busY, branchColor, specIndex, skipIds)
-                        if (hasBus) {
-                            jDots.add(JDot(spec.stemX, busY, branchColor))
-                        }
 
                         for (child in spec.children) {
                             val cx = centerX(child)
                             val cy = topY(child)
                             addVerticalAvoidingCards(cx, busY, cy, branchColor, specIndex, skipIds)
-                            if (hasBus) {
+                            if (hasBus && cx > spec.busMinX + 2f && cx < spec.busMaxX - 2f && abs(cx - spec.stemX) > 2f) {
                                 jDots.add(JDot(cx, busY, branchColor))
                             }
                         }
@@ -545,16 +551,29 @@ fun FamilyTreeCanvas(
                                 cap = StrokeCap.Round
                             )
                         } else {
+                            val clusters = mutableListOf<Pair<Float, Float>>()
+                            for (hy in crossings) {
+                                val last = clusters.lastOrNull()
+                                if (last != null && hy - last.second <= hopR * 2.6f) {
+                                    clusters[clusters.lastIndex] = last.first to hy
+                                } else {
+                                    clusters.add(hy to hy)
+                                }
+                            }
                             val path = Path().apply {
                                 moveTo(v.x, yTop)
-                                for (hy in crossings) {
-                                    lineTo(v.x, hy - hopR)
+                                for ((cStart, cEnd) in clusters) {
+                                    val topArc = cStart - hopR
+                                    val botArc = cEnd + hopR
+                                    val r = (botArc - topArc) / 2f
+                                    val midY = (topArc + botArc) / 2f
+                                    lineTo(v.x, topArc)
                                     arcTo(
                                         rect = androidx.compose.ui.geometry.Rect(
-                                            v.x - hopR,
-                                            hy - hopR,
-                                            v.x + hopR,
-                                            hy + hopR
+                                            v.x - r,
+                                            midY - r,
+                                            v.x + r,
+                                            midY + r
                                         ),
                                         startAngleDegrees = -90f,
                                         sweepAngleDegrees = 180f,
