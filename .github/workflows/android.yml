@@ -51,10 +51,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.26
-          name: Stammbaum v1.1.26
+          tag_name: v1.1.27
+          name: Stammbaum v1.1.27
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.26).
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.27).
             - Fix: Absturz beim App-Start behoben, wenn Cloud-Sync-Beziehungen vor ihren Personen geladen wurden oder eine ungültige Referenz enthielten (Foreign-Key-Schutz + Exception-Handler)
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
