@@ -53,7 +53,13 @@ class CloudSyncManager(
         const val WEB_APP_URL = "https://stammbaum-web-1064623728068.europe-west2.run.app"
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        _state.value = _state.value.copy(
+            isSyncing = false,
+            lastSyncMessage = "Sync-Fehler: ${throwable.localizedMessage ?: "Unbekannt"}"
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + syncExceptionHandler)
     private val _state = MutableStateFlow(CloudSyncState())
     val state: StateFlow<CloudSyncState> = _state.asStateFlow()
 
@@ -77,20 +83,23 @@ class CloudSyncManager(
     private var personsListener: ListenerRegistration? = null
     private var relsListener: ListenerRegistration? = null
     private var portraitsListener: ListenerRegistration? = null
+    private var latestRemoteRels: List<RelationshipEntity> = emptyList()
 
     init {
-        auth.addAuthStateListener { firebaseAuth ->
-            val u = firebaseAuth.currentUser
-            if (u != null) {
-                _state.value = _state.value.copy(
-                    isSignedIn = true,
-                    email = u.email,
-                    lastSyncMessage = null
-                )
-                startRealtimeSync()
-            } else {
-                stopListeners()
-                _state.value = CloudSyncState(isSignedIn = false, email = null)
+        runCatching {
+            auth.addAuthStateListener { firebaseAuth ->
+                val u = firebaseAuth.currentUser
+                if (u != null) {
+                    _state.value = _state.value.copy(
+                        isSignedIn = true,
+                        email = u.email,
+                        lastSyncMessage = null
+                    )
+                    startRealtimeSync()
+                } else {
+                    stopListeners()
+                    _state.value = CloudSyncState(isSignedIn = false, email = null)
+                }
             }
         }
     }
@@ -139,21 +148,27 @@ class CloudSyncManager(
         personsListener = db.collection("persons").addSnapshotListener { snap, err ->
             if (err != null || snap == null) return@addSnapshotListener
             scope.launch {
-                val localMap = dao.getAllPersonsOnce().associateBy { it.id }
-                for (doc in snap.documents) {
-                    val data = doc.data ?: continue
-                    val remote = mapToPerson(data) ?: continue
-                    val local = localMap[remote.id]
-                    if (local == null || remote.updatedAt > local.updatedAt) {
-                        dao.insertPerson(
-                            remote.copy(
-                                photoPath = local?.photoPath,
-                                posX = local?.posX ?: 0f,
-                                posY = local?.posY ?: 0f,
-                                isPinnedPosition = local?.isPinnedPosition ?: false
+                try {
+                    val localMap = dao.getAllPersonsOnce().associateBy { it.id }
+                    for (doc in snap.documents) {
+                        val data = doc.data ?: continue
+                        val remote = mapToPerson(data) ?: continue
+                        val local = localMap[remote.id]
+                        if (local == null || remote.updatedAt > local.updatedAt) {
+                            dao.insertPerson(
+                                remote.copy(
+                                    photoPath = local?.photoPath,
+                                    posX = local?.posX ?: 0f,
+                                    posY = local?.posY ?: 0f,
+                                    isPinnedPosition = local?.isPinnedPosition ?: false
+                                )
                             )
-                        )
+                        }
                     }
+                    // Retry any pending relationships whose persons just arrived
+                    insertReadyRelationships(latestRemoteRels)
+                } catch (e: Exception) {
+                    _state.value = _state.value.copy(lastSyncMessage = "Sync-Hinweis: ${e.localizedMessage}")
                 }
             }
         }
@@ -161,13 +176,14 @@ class CloudSyncManager(
         relsListener = db.collection("relationships").addSnapshotListener { snap, err ->
             if (err != null || snap == null) return@addSnapshotListener
             scope.launch {
-                val localIds = dao.getAllRelationshipsOnce().map { it.id }.toSet()
-                for (doc in snap.documents) {
-                    val data = doc.data ?: continue
-                    val remote = mapToRelationship(data) ?: continue
-                    if (remote.id !in localIds) {
-                        dao.insertRelationship(remote)
+                try {
+                    val remotes = snap.documents.mapNotNull { doc ->
+                        doc.data?.let { mapToRelationship(it) }
                     }
+                    latestRemoteRels = remotes
+                    insertReadyRelationships(remotes)
+                } catch (e: Exception) {
+                    _state.value = _state.value.copy(lastSyncMessage = "Sync-Hinweis: ${e.localizedMessage}")
                 }
             }
         }
@@ -175,21 +191,39 @@ class CloudSyncManager(
         portraitsListener = db.collection("portraits").addSnapshotListener { snap, err ->
             if (err != null || snap == null) return@addSnapshotListener
             scope.launch {
-                for (doc in snap.documents) {
-                    val personId = doc.getString("personId") ?: continue
-                    val dataUrl = doc.getString("dataUrl") ?: continue
-                    val base64 = dataUrl.substringAfter("base64,", "")
-                    if (base64.isEmpty()) continue
-                    val local = dao.getAllPersonsOnce().firstOrNull { it.id == personId } ?: continue
-                    if (local.photoPath == null) {
-                        runCatching {
-                            val bytes = Base64.decode(base64, Base64.DEFAULT)
-                            val fileName = "cloud_${personId}.jpg"
-                            imageStorage.saveRawImageBytes(bytes, fileName)
-                            dao.insertPerson(local.copy(photoPath = fileName))
+                try {
+                    for (doc in snap.documents) {
+                        val personId = doc.getString("personId") ?: continue
+                        val dataUrl = doc.getString("dataUrl") ?: continue
+                        val base64 = dataUrl.substringAfter("base64,", "")
+                        if (base64.isEmpty()) continue
+                        val local = dao.getAllPersonsOnce().firstOrNull { it.id == personId } ?: continue
+                        if (local.photoPath == null) {
+                            runCatching {
+                                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                                val fileName = "cloud_${personId}.jpg"
+                                imageStorage.saveRawImageBytes(bytes, fileName)
+                                dao.insertPerson(local.copy(photoPath = fileName))
+                            }
                         }
                     }
+                } catch (_: Exception) {
                 }
+            }
+        }
+    }
+
+    private suspend fun insertReadyRelationships(remotes: List<RelationshipEntity>) {
+        if (remotes.isEmpty()) return
+        val personIds = dao.getAllPersonsOnce().map { it.id }.toSet()
+        val localRelIds = dao.getAllRelationshipsOnce().map { it.id }.toSet()
+        for (remote in remotes) {
+            if (remote.id !in localRelIds &&
+                remote.fromPersonId != remote.toPersonId &&
+                remote.fromPersonId in personIds &&
+                remote.toPersonId in personIds
+            ) {
+                runCatching { dao.insertRelationship(remote) }
             }
         }
     }
