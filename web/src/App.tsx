@@ -8,6 +8,9 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   GitCommitHorizontal,
   LogIn,
@@ -15,6 +18,7 @@ import {
   Moon,
   Network,
   Plus,
+  RotateCcw,
   Search,
   Shield,
   Sun,
@@ -41,6 +45,7 @@ import {
   RelationshipType,
   UserRole,
 } from './types';
+import { DEFAULT_TREE_RULES, EMPTY_MANUAL_ORDER, ManualLayoutOrder } from './types/treeRules';
 
 const VIEW_MODES: { id: CanvasViewMode; label: string }[] = [
   { id: 'TREE', label: 'Stammbaum' },
@@ -75,6 +80,21 @@ export default function App() {
 
   const [editingPerson, setEditingPerson] = useState<Person | null | undefined>(undefined);
   const [showAccessModal, setShowAccessModal] = useState(false);
+  const [manualOrder, setManualOrder] = useState<ManualLayoutOrder>(() => {
+    try {
+      const saved = localStorage.getItem('stammbaum_manual_order_v1');
+      if (saved) return { ...EMPTY_MANUAL_ORDER, ...JSON.parse(saved) };
+    } catch {}
+    return EMPTY_MANUAL_ORDER;
+  });
+  const [sortMode, setSortMode] = useState(false);
+  const [sortSelectedId, setSortSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('stammbaum_manual_order_v1', JSON.stringify(manualOrder));
+    } catch {}
+  }, [manualOrder]);
 
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 180, y: 180 });
@@ -143,6 +163,19 @@ export default function App() {
       },
       () => {}
     );
+    const unsubManualOrder = onSnapshot(
+      doc(db, 'treeConfig', 'manualOrder'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<ManualLayoutOrder>;
+          setManualOrder({
+            siblingRank: data.siblingRank ?? {},
+            coupleOrder: data.coupleOrder ?? {},
+          });
+        }
+      },
+      () => {}
+    );
     const unsubOwnMember = userEmail
       ? onSnapshot(
           doc(db, 'familyMembers', userEmail),
@@ -155,6 +188,7 @@ export default function App() {
       unsubPersons();
       unsubRels();
       unsubPortraits();
+      unsubManualOrder();
       unsubOwnMember();
     };
   }, [user, userEmail]);
@@ -172,8 +206,8 @@ export default function App() {
   }, [user, isAdmin]);
 
   const layoutResult = useMemo(
-    () => computeMindmapLayout(viewMode, focusPersonId, persons, relationships),
-    [viewMode, focusPersonId, persons, relationships]
+    () => computeMindmapLayout(viewMode, focusPersonId, persons, relationships, DEFAULT_TREE_RULES, manualOrder),
+    [viewMode, focusPersonId, persons, relationships, manualOrder]
   );
 
   const pathResult = useMemo(() => {
@@ -355,6 +389,95 @@ export default function App() {
   }
 
   const personById = new Map(persons.map((p) => [p.id, p]));
+  const positionedById = new Map(layoutResult.persons.map((p) => [p.id, p]));
+
+  const getSiblingsVisual = (personId: string): PositionedPerson[] => {
+    const parentIds = new Set(
+      relationships
+        .filter((r) => r.type === 'PARENT_CHILD' && r.toPersonId === personId)
+        .map((r) => r.fromPersonId)
+    );
+    if (parentIds.size === 0) return [];
+    const siblingIds = new Set<string>();
+    for (const r of relationships) {
+      if (r.type === 'PARENT_CHILD' && parentIds.has(r.fromPersonId)) {
+        siblingIds.add(r.toPersonId);
+      }
+    }
+    return Array.from(siblingIds)
+      .map((id) => positionedById.get(id))
+      .filter((p): p is PositionedPerson => Boolean(p))
+      .sort((a, b) => a.posX - b.posX);
+  };
+
+  const getPartnerVisual = (personId: string): PositionedPerson | null => {
+    const pPt = positionedById.get(personId);
+    if (!pPt) return null;
+    const partnerIds = new Set<string>();
+    for (const r of relationships) {
+      if (r.type === 'PARTNERSHIP') {
+        if (r.fromPersonId === personId) partnerIds.add(r.toPersonId);
+        if (r.toPersonId === personId) partnerIds.add(r.fromPersonId);
+      }
+    }
+    for (const r of relationships) {
+      if (r.type === 'PARENT_CHILD' && r.fromPersonId === personId) {
+        for (const r2 of relationships) {
+          if (r2.type === 'PARENT_CHILD' && r2.toPersonId === r.toPersonId && r2.fromPersonId !== personId) {
+            partnerIds.add(r2.fromPersonId);
+          }
+        }
+      }
+    }
+    const candidates = Array.from(partnerIds)
+      .map((id) => positionedById.get(id))
+      .filter((q): q is PositionedPerson => Boolean(q))
+      .filter((q) => Math.abs(q.posY - pPt.posY) < 12)
+      .sort((a, b) => Math.abs(a.posX - pPt.posX) - Math.abs(b.posX - pPt.posX));
+    return candidates[0] ?? null;
+  };
+
+  const saveManualOrder = (next: ManualLayoutOrder) => {
+    setManualOrder(next);
+    if (canEdit && user) {
+      setDoc(doc(db, 'treeConfig', 'manualOrder'), {
+        siblingRank: next.siblingRank,
+        coupleOrder: next.coupleOrder,
+        updatedAt: Date.now(),
+        updatedByUid: user.uid,
+      }).catch(() => {});
+    }
+  };
+
+  const moveSibling = (personId: string, dir: -1 | 1) => {
+    const sibs = getSiblingsVisual(personId);
+    const idx = sibs.findIndex((s) => s.id === personId);
+    const targetIdx = idx + dir;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= sibs.length) return;
+    const nextOrder = [...sibs];
+    [nextOrder[idx], nextOrder[targetIdx]] = [nextOrder[targetIdx], nextOrder[idx]];
+    const nextRank = { ...manualOrder.siblingRank };
+    nextOrder.forEach((s, i) => {
+      nextRank[s.id] = (i + 1) * 10;
+    });
+    saveManualOrder({ ...manualOrder, siblingRank: nextRank });
+  };
+
+  const flipCouple = (personId: string) => {
+    const p = positionedById.get(personId);
+    const partner = getPartnerVisual(personId);
+    if (!p || !partner) return;
+    const pairKey = [p.id, partner.id].sort().join('::');
+    const newOrder: [string, string] = p.posX <= partner.posX ? [partner.id, p.id] : [p.id, partner.id];
+    saveManualOrder({
+      ...manualOrder,
+      coupleOrder: { ...manualOrder.coupleOrder, [pairKey]: newOrder },
+    });
+  };
+
+  const sortSelectedSiblings = sortSelectedId ? getSiblingsVisual(sortSelectedId) : [];
+  const sortSelectedSibIdx = sortSelectedId ? sortSelectedSiblings.findIndex((s) => s.id === sortSelectedId) : -1;
+  const sortSelectedPartner = sortSelectedId ? getPartnerVisual(sortSelectedId) : null;
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
@@ -364,7 +487,7 @@ export default function App() {
         portraits={portraits}
         viewMode={viewMode}
         mindmapEdges={layoutResult.edges}
-        selectedPersonId={selectedPersonId}
+        selectedPersonId={sortMode && viewMode === 'TREE' ? sortSelectedId : selectedPersonId}
         focusPersonId={layoutResult.focusId}
         selectedEdge={selectedEdge}
         highlightedPathNodes={new Set(pathResult?.nodeIds ?? [])}
@@ -372,6 +495,7 @@ export default function App() {
         pathStartId={pathStartId}
         pathEndId={pathEndId}
         showAllExtended={false}
+        rules={DEFAULT_TREE_RULES}
         scale={scale}
         pan={pan}
         onTransformChange={(s, p) => {
@@ -380,7 +504,9 @@ export default function App() {
         }}
         onPersonClick={(p) => {
           setSelectedEdge(null);
-          if (pathMode && viewMode !== 'TREE') {
+          if (sortMode && viewMode === 'TREE') {
+            setSortSelectedId(p.id);
+          } else if (pathMode && viewMode !== 'TREE') {
             if (!pathStartId || (pathEndId && p.id !== pathStartId)) {
               setPathStartId(p.id);
               setPathEndId(null);
@@ -475,6 +601,17 @@ export default function App() {
                 {m.label}
               </button>
             ))}
+            {viewMode === 'TREE' && canEdit && (
+              <button
+                className={`chip ${sortMode ? 'tertiary' : ''}`}
+                onClick={() => {
+                  setSortMode((v) => !v);
+                  setSortSelectedId(null);
+                }}
+              >
+                <ArrowLeftRight size={14} /> Sortieren
+              </button>
+            )}
             {viewMode !== 'TREE' && (
               <button
                 className={`chip ${pathMode ? 'tertiary' : ''}`}
@@ -493,6 +630,86 @@ export default function App() {
                 <GitCommitHorizontal size={14} /> Weg
               </button>
             )}
+          </div>
+        )}
+
+        {sortMode && viewMode === 'TREE' && (
+          <div
+            style={{
+              position: 'fixed',
+              left: '50%',
+              bottom: 18,
+              transform: 'translateX(-50%)',
+              zIndex: 35,
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              gap: 8,
+              maxWidth: 'calc(100vw - 24px)',
+              background: 'var(--surface-high)',
+              border: '1px solid var(--outline-variant)',
+              borderRadius: 20,
+              padding: '10px 14px',
+              boxShadow: 'var(--shadow)',
+            }}
+          >
+            {!sortSelectedId ? (
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                Sortieren: Person antippen, um sie zu verschieben
+              </span>
+            ) : (
+              <>
+                <span style={{ fontSize: 13, fontWeight: 700, marginRight: 4 }}>
+                  {personById.get(sortSelectedId) ? fullNameOf(personById.get(sortSelectedId)!) : ''}
+                </span>
+                <button
+                  className="btn"
+                  disabled={sortSelectedSibIdx <= 0}
+                  style={{ padding: '6px 10px', fontSize: 12, opacity: sortSelectedSibIdx <= 0 ? 0.4 : 1 }}
+                  onClick={() => moveSibling(sortSelectedId, -1)}
+                >
+                  <ChevronLeft size={15} /> Links
+                </button>
+                <button
+                  className="btn"
+                  disabled={sortSelectedSibIdx < 0 || sortSelectedSibIdx >= sortSelectedSiblings.length - 1}
+                  style={{
+                    padding: '6px 10px',
+                    fontSize: 12,
+                    opacity: sortSelectedSibIdx < 0 || sortSelectedSibIdx >= sortSelectedSiblings.length - 1 ? 0.4 : 1,
+                  }}
+                  onClick={() => moveSibling(sortSelectedId, 1)}
+                >
+                  Rechts <ChevronRight size={15} />
+                </button>
+                <button
+                  className="btn"
+                  disabled={!sortSelectedPartner}
+                  style={{ padding: '6px 10px', fontSize: 12, opacity: !sortSelectedPartner ? 0.4 : 1 }}
+                  onClick={() => flipCouple(sortSelectedId)}
+                >
+                  <ArrowLeftRight size={14} /> Partner
+                </button>
+              </>
+            )}
+            <button
+              className="icon-btn"
+              title="Alle manuellen Positionen zurücksetzen"
+              onClick={() => saveManualOrder(EMPTY_MANUAL_ORDER)}
+            >
+              <RotateCcw size={16} />
+            </button>
+            <button
+              className="icon-btn"
+              title="Sortieren beenden"
+              onClick={() => {
+                setSortMode(false);
+                setSortSelectedId(null);
+              }}
+            >
+              <X size={16} />
+            </button>
           </div>
         )}
 

@@ -1,4 +1,5 @@
 import { CanvasViewMode, Person, PositionedPerson, Relationship } from '../types';
+import { DEFAULT_TREE_RULES, EMPTY_MANUAL_ORDER, ManualLayoutOrder, TreeRules } from '../types/treeRules';
 import { CARD_WIDTH, computeFirstDegreeComponents, layoutTree } from './autoLayout';
 import { formatExtendedLabel, isFormerPartnership, partnershipLabel, resolveRelationsForPerson } from './relationshipResolver';
 
@@ -38,11 +39,13 @@ export function computeMindmapLayout(
   mode: CanvasViewMode,
   focusPersonId: string | null,
   persons: Person[],
-  relationships: Relationship[]
+  relationships: Relationship[],
+  rules: TreeRules = DEFAULT_TREE_RULES,
+  manualOrder: ManualLayoutOrder = EMPTY_MANUAL_ORDER
 ): MindmapLayoutResult {
   if (persons.length === 0) return { persons: [], edges: [], focusId: null };
   if (mode === 'TREE') {
-    return { persons: layoutTree(persons, relationships), edges: [], focusId: null };
+    return { persons: layoutTree(persons, relationships, rules, manualOrder), edges: [], focusId: null };
   }
   if (mode === 'MINDMAP_FOCUS') {
     const effectiveFocus = persons.find((p) => p.id === focusPersonId)?.id ?? persons[0].id;

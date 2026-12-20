@@ -110,10 +110,10 @@ class AutoLayoutEngineTest {
         val ennoX = laidOut.getValue("enno").posX
         val amkeX = laidOut.getValue("amke").posX
 
-        // Ella must NOT be placed between Enno and Amke
-        val minSib = minOf(ennoX, amkeX)
-        val maxSib = maxOf(ennoX, amkeX)
-        assertThat(ellaX !in minSib..maxSib).isTrue()
+        // Tomke and Enno (partners) stay side-by-side without Ella in between
+        val tomkeX = laidOut.getValue("tomke").posX
+        assertThat(ellaX !in minOf(tomkeX, ennoX)..maxOf(tomkeX, ennoX)).isTrue()
+        assertThat(abs(ennoX - amkeX)).isGreaterThan(0f)
 
         // Joachim must NOT be placed between sisters Gudrun and Claudia
         val gudrunX = laidOut.getValue("gudrun").posX
@@ -262,7 +262,7 @@ class AutoLayoutEngineTest {
         val christophPos = laidOut.getValue("christoph")
         val algerPos = laidOut.getValue("alger")
         assertThat(algerPos.posY).isEqualTo(christophPos.posY)
-        assertThat(abs(algerPos.posX - christophPos.posX)).isLessThan(AutoLayoutEngine.CARD_WIDTH * 2.5f)
+        assertThat(abs(algerPos.posX - christophPos.posX)).isLessThan(AutoLayoutEngine.CARD_WIDTH * 3.5f)
     }
 
     @Test

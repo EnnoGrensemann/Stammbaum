@@ -138,6 +138,8 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
         cloudSync.syncNow()
     }
 
+    val manualOrder: StateFlow<com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder> = cloudSync.manualOrder
+
     private val _selectedPersonId = MutableStateFlow<String?>(null)
     private val _searchQuery = MutableStateFlow("")
     private val _canvasPrefs = MutableStateFlow(CanvasViewPrefs())
@@ -150,6 +152,93 @@ class StammbaumViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         checkForUpdates(silent = true)
+        viewModelScope.launch {
+            var first = true
+            cloudSync.manualOrder.collect { order ->
+                if (first) {
+                    first = false
+                } else {
+                    repo.recomputeAndSaveLayout(order)
+                }
+            }
+        }
+    }
+
+    fun moveSibling(personId: String, direction: Int) {
+        val state = uiState.value
+        val rels = state.relationships
+        val personById = state.persons.associateBy { it.id }
+        val parentIds = rels.filter { it.type == RelationshipType.PARENT_CHILD && it.toPersonId == personId }
+            .map { it.fromPersonId }.distinct().sorted()
+        if (parentIds.isEmpty()) {
+            viewModelScope.launch { _messages.emit("Keine Eltern-Gruppe für Geschwistertausch gefunden") }
+            return
+        }
+        val siblingIds = rels.filter { it.type == RelationshipType.PARENT_CHILD }
+            .groupBy { it.toPersonId }
+            .filterValues { list -> list.map { it.fromPersonId }.distinct().sorted() == parentIds }
+            .keys
+        val siblings = siblingIds.mapNotNull { personById[it] }.sortedBy { it.posX }.toMutableList()
+        if (siblings.size < 2) {
+            viewModelScope.launch { _messages.emit("Keine Geschwister zum Tauschen") }
+            return
+        }
+        val idx = siblings.indexOfFirst { it.id == personId }
+        val targetIdx = idx + direction
+        if (idx < 0 || targetIdx !in siblings.indices) return
+        val tmp = siblings[idx]
+        siblings[idx] = siblings[targetIdx]
+        siblings[targetIdx] = tmp
+
+        val current = cloudSync.manualOrder.value
+        val newRanks = current.siblingRank.toMutableMap()
+        siblings.forEachIndexed { index, sib -> newRanks[sib.id] = index }
+        val updated = current.copy(siblingRank = newRanks)
+        viewModelScope.launch {
+            cloudSync.saveManualOrder(updated)
+            repo.recomputeAndSaveLayout(updated)
+        }
+    }
+
+    fun flipCouple(personId: String) {
+        val state = uiState.value
+        val rels = state.relationships
+        val personById = state.persons.associateBy { it.id }
+        val partnerId = rels.firstOrNull {
+            it.type == RelationshipType.PARTNERSHIP && (it.fromPersonId == personId || it.toPersonId == personId)
+        }?.let { if (it.fromPersonId == personId) it.toPersonId else it.fromPersonId }
+            ?: run {
+                val childIds = rels.filter { it.type == RelationshipType.PARENT_CHILD && it.fromPersonId == personId }
+                    .map { it.toPersonId }.toSet()
+                rels.firstOrNull {
+                    it.type == RelationshipType.PARENT_CHILD && it.toPersonId in childIds && it.fromPersonId != personId
+                }?.fromPersonId
+            }
+
+        val p1 = personById[personId]
+        val p2 = partnerId?.let { personById[it] }
+        if (p1 == null || p2 == null) {
+            viewModelScope.launch { _messages.emit("Kein Partner zum Tauschen gefunden") }
+            return
+        }
+        val coupleKey = listOf(p1.id, p2.id).sorted().joinToString("|")
+        val flipped = if (p1.posX <= p2.posX) p2.id to p1.id else p1.id to p2.id
+        val current = cloudSync.manualOrder.value
+        val newCouples = current.coupleOrder.toMutableMap().apply { put(coupleKey, flipped) }
+        val updated = current.copy(coupleOrder = newCouples)
+        viewModelScope.launch {
+            cloudSync.saveManualOrder(updated)
+            repo.recomputeAndSaveLayout(updated)
+        }
+    }
+
+    fun resetManualOrder() {
+        val empty = com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder()
+        viewModelScope.launch {
+            cloudSync.saveManualOrder(empty)
+            repo.recomputeAndSaveLayout(empty)
+            _messages.emit("Sortierung zurückgesetzt")
+        }
     }
 
     val uiState: StateFlow<StammbaumUiState> = combine(

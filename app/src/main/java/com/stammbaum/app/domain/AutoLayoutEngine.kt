@@ -85,10 +85,16 @@ object AutoLayoutEngine {
         return compMap
     }
 
+    data class ManualLayoutOrder(
+        val siblingRank: Map<String, Int> = emptyMap(),
+        val coupleOrder: Map<String, Pair<String, String>> = emptyMap()
+    )
+
     fun layout(
         persons: List<PersonEntity>,
         relationships: List<RelationshipEntity>,
-        forceAll: Boolean = false
+        forceAll: Boolean = false,
+        manualOrder: ManualLayoutOrder = ManualLayoutOrder()
     ): List<PersonEntity> {
         if (persons.isEmpty()) return emptyList()
 
@@ -139,7 +145,7 @@ object AutoLayoutEngine {
             }
         }
 
-        // Step 1: Decompose into 1st-degree components
+        // Step 1: Decompose into 1st-degree components (R29=false: preserve natural order)
         val visitedComp = mutableSetOf<String>()
         val firstDegComponents = mutableListOf<List<PersonEntity>>()
         for (p in persons) {
@@ -157,29 +163,29 @@ object AutoLayoutEngine {
             firstDegComponents.add(comp)
         }
 
-        // Sort largest 1st-degree components first
-        val sortedFirstDeg = firstDegComponents.sortedByDescending { it.size }
+        val sortedFirstDeg = firstDegComponents
         val componentToGroupIdx = mutableMapOf<String, Int>()
         sortedFirstDeg.forEachIndexed { idx, comp ->
             comp.forEach { componentToGroupIdx[it.id] = idx }
         }
 
-        // Step 2: Lay out each 1st-degree component as one or more cleanly separated mini-trees
+        // Step 2: Lay out each 1st-degree component as mini-trees + R35 sideways shift
         val componentBlocks = sortedFirstDeg.map { comp ->
-            layoutFirstDegreeComponentAsMiniTrees(
+            val pos = layoutFirstDegreeComponentAsMiniTrees(
                 comp = comp,
                 parentsOf = parentsOf,
                 childrenOf = childrenOf,
-                partnerMap = partnerMap
+                partnerMap = partnerMap,
+                manualOrder = manualOrder
             )
+            shiftBlockingSubtreesSideways(comp, pos, parentsOf, childrenOf, partnerMap)
+            pos
         }.toMutableList()
 
-        // Step 3: Group components connected via EXTENDED links (e.g. Alger next to Christoph)
-        // Merge EXTENDED-only small components right next to their anchor component
+        // Step 3: Group components connected via EXTENDED links (R11=true)
         val mergedInto = mutableMapOf<Int, Int>()
         for (idx in sortedFirstDeg.indices) {
             val comp = sortedFirstDeg[idx]
-            // Find if this component has an EXTENDED link to an earlier (larger) component
             val anchorTargetIdx = comp.asSequence()
                 .flatMap { p -> extendedNeighbors[p.id].orEmpty().asSequence() }
                 .mapNotNull { neighborId -> componentToGroupIdx[neighborId] }
@@ -190,7 +196,6 @@ object AutoLayoutEngine {
                 val targetPositions = componentBlocks[rootTarget]
                 val smallPositions = componentBlocks[idx]
 
-                // Find the anchor person inside rootTarget
                 val extPair = comp.firstNotNullOfOrNull { p ->
                     val targetId = extendedNeighbors[p.id].orEmpty().firstOrNull { it in targetPositions }
                     if (targetId != null) p.id to targetId else null
@@ -201,12 +206,10 @@ object AutoLayoutEngine {
                     val targetPt = targetPositions.getValue(targetAnchorId)
                     val smallAnchorPt = smallPositions.getValue(smallAnchorId)
 
-                    // Align smallAnchorId to targetAnchorId's Y and place cleanly to the right (or left)
                     val block = MiniTreeBlock(smallPositions.toMutableMap(), emptySet())
                     val existingBox = MiniTreeBlock(targetPositions.toMutableMap(), emptySet()).boundingBox()
                     val dy = targetPt.second - smallAnchorPt.second
-                    // Try right of targetPt first, then shift outside existingBox if overlapping
-                    var dx = (targetPt.first + CARD_WIDTH + HORIZONTAL_GAP) - smallAnchorPt.first
+                    val dx = (targetPt.first + CARD_WIDTH + HORIZONTAL_GAP) - smallAnchorPt.first
                     block.shiftBy(dx, dy)
                     val candidateBox = block.boundingBox()
                     if (candidateBox.overlaps(existingBox, pad = HORIZONTAL_GAP)) {
@@ -221,7 +224,7 @@ object AutoLayoutEngine {
             }
         }
 
-        // Step 4: Pack remaining top-level family blocks in a compact 2D shelf grid
+        // Step 4: Stack remaining top-level family blocks vertically (R12=false)
         val topLevelBlocks = componentBlocks.indices
             .filter { it !in mergedInto }
             .map { idx ->
@@ -234,9 +237,7 @@ object AutoLayoutEngine {
                 Triple(normalized, w, h)
             }
 
-        val totalArea = topLevelBlocks.sumOf { (_, w, h) -> (w * h).toDouble() }
-        val targetRowWidth = max(1300f, sqrt(totalArea).toFloat() * 1.45f)
-
+        val targetRowWidth = 1f
         val finalPositions = mutableMapOf<String, Pair<Float, Float>>()
         var cursorX = 0f
         var cursorY = 0f
@@ -253,6 +254,42 @@ object AutoLayoutEngine {
             }
             cursorX += width + COMPONENT_GAP
             if (height > shelfHeight) shelfHeight = height
+        }
+
+        // R39: Orient couples toward their EXTENDED relatives (unless manually ordered)
+        val visitedExt = mutableSetOf<String>()
+        fun avgExtX(id: String): Float? {
+            val nids = extendedNeighbors[id].orEmpty().filter { it in finalPositions }
+            if (nids.isEmpty()) return null
+            return nids.sumOf { finalPositions.getValue(it).first.toDouble() }.toFloat() / nids.size
+        }
+        for (p in persons) {
+            if (p.id in visitedExt) continue
+            val pPt = finalPositions[p.id] ?: continue
+            val partnerId = partnerMap[p.id].orEmpty().firstOrNull { pid ->
+                if (pid in visitedExt) return@firstOrNull false
+                val qPt = finalPositions[pid] ?: return@firstOrNull false
+                abs(qPt.second - pPt.second) < 10f && abs(abs(qPt.first - pPt.first) - (CARD_WIDTH + PARTNER_GAP)) < 24f
+            } ?: continue
+            visitedExt.add(p.id)
+            visitedExt.add(partnerId)
+            val pairKey = listOf(p.id, partnerId).sorted().joinToString("::")
+            if (pairKey in manualOrder.coupleOrder) continue
+            val qPt = finalPositions.getValue(partnerId)
+            val extP = avgExtX(p.id)
+            val extQ = avgExtX(partnerId)
+            val midX = (pPt.first + qPt.first) / 2f
+            if (extP != null && extQ == null) {
+                if ((extP > midX + 20f && pPt.first < qPt.first) || (extP < midX - 20f && pPt.first > qPt.first)) {
+                    finalPositions[p.id] = Pair(qPt.first, pPt.second)
+                    finalPositions[partnerId] = Pair(pPt.first, qPt.second)
+                }
+            } else if (extQ != null && extP == null) {
+                if ((extQ > midX + 20f && qPt.first < pPt.first) || (extQ < midX - 20f && qPt.first > pPt.first)) {
+                    finalPositions[p.id] = Pair(qPt.first, pPt.second)
+                    finalPositions[partnerId] = Pair(pPt.first, qPt.second)
+                }
+            }
         }
 
         return persons.map { person ->
@@ -274,11 +311,116 @@ object AutoLayoutEngine {
      * cleanly separated secondary mini-trees (for in-law origin families), keeping couples
      * always side-by-side and parents centered over their children.
      */
+    private fun shiftBlockingSubtreesSideways(
+        comp: List<PersonEntity>,
+        pos: MutableMap<String, Pair<Float, Float>>,
+        parentsOf: Map<String, List<String>>,
+        childrenOf: Map<String, List<String>>,
+        partnerMap: Map<String, List<String>>
+    ) {
+        val compIds = comp.map { it.id }.toSet()
+        fun collectSubtree(rootId: String): Set<String> {
+            val sub = mutableSetOf(rootId)
+            val q = ArrayDeque<String>()
+            q.add(rootId)
+            while (q.isNotEmpty()) {
+                val id = q.removeFirst()
+                for (pid in partnerMap[id].orEmpty()) {
+                    if (pid in compIds && sub.add(pid)) q.add(pid)
+                }
+                for (cid in childrenOf[id].orEmpty()) {
+                    if (cid in compIds && sub.add(cid)) q.add(cid)
+                }
+            }
+            return sub
+        }
+
+        fun canShift(sub: Set<String>, dx: Float): Boolean {
+            for (id in sub) {
+                val pt = pos[id] ?: continue
+                val nx = pt.first + dx
+                val ny = pt.second
+                for (other in comp) {
+                    if (other.id in sub) continue
+                    val oPt = pos[other.id] ?: continue
+                    if (nx < oPt.first + CARD_WIDTH + HORIZONTAL_GAP &&
+                        nx + CARD_WIDTH + HORIZONTAL_GAP > oPt.first &&
+                        ny < oPt.second + CARD_HEIGHT + 16f &&
+                        ny + CARD_HEIGHT + 16f > oPt.second
+                    ) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
+        val step = CARD_WIDTH + HORIZONTAL_GAP
+        for (pass in 0 until 4) {
+            var moved = false
+            for (p in comp) {
+                val pPt = pos[p.id] ?: continue
+                val pParents = parentsOf[p.id].orEmpty().filter { it in compIds && it in pos }
+                if (pParents.isEmpty()) continue
+                val lineX = pPt.first + CARD_WIDTH / 2f
+                val parentBottomY = pParents.minOf { pos.getValue(it).second } + AVATAR_SIZE / 2f
+                val childTopY = pPt.second
+                if (childTopY <= parentBottomY + 12f) continue
+
+                val blocker = comp.firstOrNull { b ->
+                    if (b.id == p.id || b.id in pParents) return@firstOrNull false
+                    val bPt = pos[b.id] ?: return@firstOrNull false
+                    lineX >= bPt.first - 10f &&
+                        lineX <= bPt.first + CARD_WIDTH + 10f &&
+                        bPt.second + CARD_HEIGHT + 8f > parentBottomY &&
+                        bPt.second - 8f < childTopY
+                } ?: continue
+
+                val sub = collectSubtree(p.id)
+                val blockerGroup = mutableSetOf(blocker.id)
+                for (pid in partnerMap[blocker.id].orEmpty()) {
+                    if (pid in compIds && pid !in sub) blockerGroup.add(pid)
+                }
+                for (parId in parentsOf[blocker.id].orEmpty()) {
+                    if (parId in compIds && parId !in sub) {
+                        blockerGroup.add(parId)
+                        for (sibId in childrenOf[parId].orEmpty()) {
+                            if (sibId in compIds && sibId !in sub) blockerGroup.add(sibId)
+                        }
+                    }
+                }
+
+                val targetGroup = if (blockerGroup.size <= sub.size) blockerGroup else sub
+                for (k in 1..10) {
+                    val rightDx = k * step
+                    val leftDx = -k * step
+                    if (canShift(targetGroup, rightDx)) {
+                        for (id in targetGroup) {
+                            pos[id]?.let { pos[id] = Pair(it.first + rightDx, it.second) }
+                        }
+                        moved = true
+                        break
+                    }
+                    if (canShift(targetGroup, leftDx)) {
+                        for (id in targetGroup) {
+                            pos[id]?.let { pos[id] = Pair(it.first + leftDx, it.second) }
+                        }
+                        moved = true
+                        break
+                    }
+                }
+                if (moved) break
+            }
+            if (!moved) break
+        }
+    }
+
     private fun layoutFirstDegreeComponentAsMiniTrees(
         comp: List<PersonEntity>,
         parentsOf: Map<String, List<String>>,
         childrenOf: Map<String, List<String>>,
-        partnerMap: Map<String, List<String>>
+        partnerMap: Map<String, List<String>>,
+        manualOrder: ManualLayoutOrder
     ): MutableMap<String, Pair<Float, Float>> {
         val compIds = comp.map { it.id }.toSet()
         val personMap = comp.associateBy { it.id }
@@ -300,12 +442,10 @@ object AutoLayoutEngine {
 
         while (placed.size < comp.size) {
             val remaining = comp.filter { it.id !in placed }
-            // Find root candidates among remaining (no unplaced parents)
             val roots = remaining.filter { p ->
                 parentsOf[p.id].orEmpty().none { it in compIds && it !in placed }
             }.ifEmpty { remaining }
 
-            // Pick the root whose lineage reaches the most remaining descendants
             val bestRoot = roots.maxWithOrNull(
                 compareBy<PersonEntity> { descendantCount(it.id) }
                     .thenBy { -it.createdAt }
@@ -314,7 +454,6 @@ object AutoLayoutEngine {
             val blockPositions = mutableMapOf<String, Pair<Float, Float>>()
             val blockLocalPlaced = mutableSetOf<String>()
 
-            // Build recursive subtree starting at bestRoot
             layoutSubtree(
                 rootId = bestRoot.id,
                 startX = 0f,
@@ -327,12 +466,12 @@ object AutoLayoutEngine {
                 globalPlaced = placed,
                 localPlaced = blockLocalPlaced,
                 outPositions = blockPositions,
-                partnerOnLeft = false
+                partnerOnLeft = false,
+                manualOrder = manualOrder
             )
 
             placed.addAll(blockLocalPlaced)
 
-            // Identify bridge targets (persons in this mini-tree who have parents/children already placed in earlier mini-trees)
             val bridgeTargets = mutableSetOf<String>()
             for (id in blockLocalPlaced) {
                 for (cid in childrenOf[id].orEmpty()) {
@@ -347,7 +486,6 @@ object AutoLayoutEngine {
             if (placedBlocks.isEmpty()) {
                 placedBlocks.add(block)
             } else {
-                // Position secondary mini-tree near its bridge anchor without overlapping any placed block
                 positionSecondaryMiniTree(block, placedBlocks, childrenOf, parentsOf)
                 placedBlocks.add(block)
             }
@@ -360,11 +498,6 @@ object AutoLayoutEngine {
         return combined
     }
 
-    /**
-     * Recursively lays out a person (and their partner as a locked couple) at `y`,
-     * with their children centered underneath at `y + CARD_HEIGHT + VERTICAL_GAP`.
-     * Returns the bounding X range (leftX, rightX) of the laid-out subtree.
-     */
     private fun layoutSubtree(
         rootId: String,
         startX: Float,
@@ -377,11 +510,11 @@ object AutoLayoutEngine {
         globalPlaced: Set<String>,
         localPlaced: MutableSet<String>,
         outPositions: MutableMap<String, Pair<Float, Float>>,
-        partnerOnLeft: Boolean
+        partnerOnLeft: Boolean,
+        manualOrder: ManualLayoutOrder
     ): Pair<Float, Float> {
         localPlaced.add(rootId)
 
-        // Pick an unplaced partner (preferring co-parent) to form a locked couple unit
         val partnerId = partnerMap[rootId].orEmpty()
             .firstOrNull { it in compIds && it !in globalPlaced && it !in localPlaced }
 
@@ -392,27 +525,50 @@ object AutoLayoutEngine {
         val coupleIds = if (partnerId != null) listOf(rootId, partnerId) else listOf(rootId)
         val coupleWidth = if (partnerId != null) CARD_WIDTH * 2f + PARTNER_GAP else CARD_WIDTH
 
-        // Gather unplaced children of this couple/person
-        val rawChildren = coupleIds
+        // R5: sort by birth year; R32: bridgeCouplesBetweenFamilies; R36: singlesAwayFromBridges; manualOrder override
+        var rawChildren = coupleIds
             .flatMap { pid -> childrenOf[pid].orEmpty() }
             .distinct()
             .filter { it in compIds && it !in globalPlaced && it !in localPlaced }
-            .sortedBy { personMap[it]?.createdAt ?: 0L }
+            .sortedBy { personMap[it]?.birthDate?.year ?: 9999 }
+
+        if (rawChildren.size > 1) {
+            fun hasPartnerWithParents(cid: String): Int {
+                val p = partnerMap[cid].orEmpty().firstOrNull { it in compIds } ?: return 0
+                val pParents = parentsOf[p].orEmpty().filter { it in compIds }
+                if (pParents.isEmpty()) return 0
+                return if (pParents.any { it in globalPlaced }) -1 else 1
+            }
+            rawChildren = rawChildren.sortedBy { hasPartnerWithParents(it) }
+
+            val hasPartner = { cid: String -> partnerMap[cid].orEmpty().any { it in compIds } }
+            rawChildren = rawChildren.sortedBy { if (hasPartner(it)) 0 else 1 }
+
+            if (rawChildren.any { it in manualOrder.siblingRank }) {
+                val fallback = rawChildren.withIndex().associate { (i, id) -> id to i * 100 }
+                rawChildren = rawChildren.sortedBy { manualOrder.siblingRank[it] ?: fallback.getValue(it) }
+            }
+        }
+
+        val effectivePartnerOnLeft = if (partnerId != null) {
+            val pairKey = listOf(rootId, partnerId).sorted().joinToString("::")
+            val explicit = manualOrder.coupleOrder[pairKey]
+            when {
+                explicit != null && explicit.first == partnerId -> true
+                explicit != null && explicit.first == rootId -> false
+                else -> partnerOnLeft
+            }
+        } else {
+            partnerOnLeft
+        }
 
         if (rawChildren.isEmpty()) {
-            // Leaf couple or single person
-            if (partnerId != null) {
-                val leftId = if (partnerOnLeft) partnerId else rootId
-                val rightId = if (partnerOnLeft) rootId else partnerId
-                outPositions[leftId] = Pair(startX, y)
-                outPositions[rightId] = Pair(startX + CARD_WIDTH + PARTNER_GAP, y)
-            } else {
-                outPositions[rootId] = Pair(startX, y)
-            }
+            placeCouple(rootId, partnerId, effectivePartnerOnLeft, startX, y, outPositions)
             return Pair(startX, startX + coupleWidth)
         }
 
-        // Lay out each child subtree left-to-right; keep partners on the outside of sibling group
+        // R4=false (compactChildren=false): wider gap between child subtrees
+        val hGap = HORIZONTAL_GAP * 2.1f
         val childY = y + CARD_HEIGHT + VERTICAL_GAP
         var cursorX = startX
         val childRanges = mutableListOf<Pair<Float, Float>>()
@@ -432,28 +588,28 @@ object AutoLayoutEngine {
                 globalPlaced = globalPlaced,
                 localPlaced = localPlaced,
                 outPositions = outPositions,
-                partnerOnLeft = placePartnerLeft
+                partnerOnLeft = placePartnerLeft,
+                manualOrder = manualOrder
             )
             childRanges.add(range)
-            cursorX = range.second + HORIZONTAL_GAP
+            cursorX = range.second + hGap
         }
 
         val childrenMinX = childRanges.minOfOrNull { it.first } ?: startX
         val childrenMaxX = childRanges.maxOfOrNull { it.second } ?: (startX + coupleWidth)
         val childrenMidX = (childrenMinX + childrenMaxX) / 2f
 
-        // Center parent couple over children's midpoint (or shift children if couple is wider)
         var coupleLeft = childrenMidX - coupleWidth / 2f
         if (coupleLeft < startX) {
             val shift = startX - coupleLeft
             shiftSubtreeX(rawChildren, outPositions, shift, childrenOf, partnerMap, localPlaced)
             coupleLeft = startX
             val newMaxX = max(childrenMaxX + shift, coupleLeft + coupleWidth)
-            placeCouple(rootId, partnerId, partnerOnLeft, coupleLeft, y, outPositions)
+            placeCouple(rootId, partnerId, effectivePartnerOnLeft, coupleLeft, y, outPositions)
             return Pair(startX, newMaxX)
         }
 
-        placeCouple(rootId, partnerId, partnerOnLeft, coupleLeft, y, outPositions)
+        placeCouple(rootId, partnerId, effectivePartnerOnLeft, coupleLeft, y, outPositions)
         return Pair(minOf(startX, coupleLeft), max(childrenMaxX, coupleLeft + coupleWidth))
     }
 

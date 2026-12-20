@@ -1,5 +1,9 @@
 package com.stammbaum.app.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.FilledTonalButton
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -211,6 +215,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
 
     // Sheet & dialog states
     var showEditor by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(false) }
     var editingPerson by remember { mutableStateOf<PersonEntity?>(null) }
     var quickRelationContext by remember { mutableStateOf<QuickRelationContext?>(null) }
     var linkExistingContext by remember { mutableStateOf<QuickRelationContext?>(null) }
@@ -569,7 +574,32 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                                 )
                             )
                         }
-                        if (state.viewMode != CanvasViewMode.TREE) {
+                        if (state.viewMode == CanvasViewMode.TREE) {
+                            item(key = "sort_mode_chip") {
+                                FilterChip(
+                                    selected = sortMode,
+                                    onClick = { sortMode = !sortMode },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SwapHoriz,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "Sortieren",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                )
+                            }
+                        } else {
                             item(key = "path_mode_chip") {
                                 FilterChip(
                                     selected = state.pathModeActive,
@@ -794,6 +824,62 @@ fun MainScreen(viewModel: StammbaumViewModel) {
                 }
             }
 
+            // Sortieren bottom bar
+            val sortTarget = state.selectedPerson
+            if (sortMode && state.viewMode == CanvasViewMode.TREE) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                    tonalElevation = 6.dp,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, bottom = 16.dp, end = 88.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            text = if (sortTarget != null) "Sortieren: ${sortTarget.firstName}" else "Person antippen zum Sortieren",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (sortTarget != null) {
+                                FilledTonalButton(
+                                    onClick = { viewModel.moveSibling(sortTarget.id, -1) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("← Links", style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.moveSibling(sortTarget.id, 1) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Rechts →", style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(
+                                    onClick = { viewModel.flipCouple(sortTarget.id) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Partner", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            TextButton(
+                                onClick = { viewModel.resetManualOrder() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("Zurücksetzen", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Bottom-right floating controls
             Column(
                 horizontalAlignment = Alignment.End,
@@ -826,7 +912,7 @@ fun MainScreen(viewModel: StammbaumViewModel) {
 
     // Person Detail Sheet
     val selectedPerson = state.selectedPerson
-    if (selectedPerson != null && !showEditor && linkExistingContext == null) {
+    if (selectedPerson != null && !showEditor && linkExistingContext == null && !sortMode) {
         val relations = remember(selectedPerson.id, state.persons, state.relationships) {
             viewModel.resolveRelationsFor(selectedPerson.id)
         }

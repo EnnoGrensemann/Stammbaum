@@ -51,11 +51,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.27
-          name: Stammbaum v1.1.27
+          tag_name: v1.2.0
+          name: Stammbaum v1.2.0
           body: |
-            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.1.27).
-            - Fix: Absturz beim App-Start behoben, wenn Cloud-Sync-Beziehungen vor ihren Personen geladen wurden oder eine ungültige Referenz enthielten (Foreign-Key-Schutz + Exception-Handler)
+            Installierbare, fest signierte Android-APK für die **Stammbaum** App (v1.2.0).
+            - Neu: Finalisierte Stammbaum-Layout- & Zeichenregeln (u. a. abgerundete Ecken, parallele Linienabstände, einheitliche Zweigfarben für Ehepartner, optimierte Seiten- und Ausweichsortierung)
+            - Neu: „Sortieren“-Modus in Stammbaum-Ansicht (Geschwister nach links/rechts tauschen & Partner-Reihenfolge tauschen) mit Echtzeit-Cloud-Sync zwischen Android-App & Web-App
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
             - Neu: Mehrere Personen gleichzeitig verknüpfen (Checkbox-Mehrfachauswahl beim Verknüpfen bestehender Personen, z. B. mehrere Kinder oder beide Elternteile auf einmal – in App & Web)
             - Fix: Cloud-Anmeldung in der Android-App läuft jetzt zuverlässig über die Web-Auth-Brücke (kein SHA-1-Zertifikatsfehler mehr)

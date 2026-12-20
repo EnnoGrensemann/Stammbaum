@@ -269,41 +269,15 @@ fun FamilyTreeCanvas(
                     fun avatarLeftX(p: PersonEntity) = centerX(p) - avatarSizePx / 2f
                     fun avatarRightX(p: PersonEntity) = centerX(p) + avatarSizePx / 2f
 
-                    // 1. Draw partnership horizontal lines at avatar-center height
+                    // 1. Collect partnership pairs and group children by parent-set
                     val partnerPairs = mutableSetOf<Set<String>>()
                     for (rel in relationships) {
                         if (rel.type != RelationshipType.PARTNERSHIP) continue
                         val from = personMap[rel.fromPersonId] ?: continue
                         val to = personMap[rel.toPersonId] ?: continue
                         partnerPairs.add(setOf(from.id, to.id))
-
-                        val left = if (from.posX <= to.posX) from else to
-                        val right = if (from.posX <= to.posX) to else from
-                        val sub = PartnershipSubType.fromName(rel.subType)
-
-                        val y1 = avatarCenterY(left)
-                        val y2 = avatarCenterY(right)
-                        val startX = avatarRightX(left)
-                        val endX = avatarLeftX(right)
-
-                        val (pColor, pWidth, pEffect) = when {
-                            sub.isFormer -> Triple(errorColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
-                            sub == PartnershipSubType.MARRIED -> Triple(partnerColor, partnerStrokeWidth, null)
-                            sub == PartnershipSubType.WIDOWED -> Triple(partnerColor.copy(alpha = 0.75f), 2.dp.toPx(), null)
-                            else -> Triple(lineColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
-                        }
-
-                        drawLine(
-                            color = pColor,
-                            start = Offset(startX, y1),
-                            end = Offset(endX, y2),
-                            strokeWidth = pWidth,
-                            cap = StrokeCap.Round,
-                            pathEffect = pEffect
-                        )
                     }
 
-                    // 2. Group children by their parent-set for clean orthogonal bus lines
                     val childToParents = mutableMapOf<String, MutableList<String>>()
                     for (rel in relationships) {
                         if (rel.type == RelationshipType.PARENT_CHILD &&
@@ -326,7 +300,9 @@ fun FamilyTreeCanvas(
                         val minChildTopY: Float,
                         val busMinX: Float,
                         val busMaxX: Float,
-                        val children: List<PersonEntity>
+                        val children: List<PersonEntity>,
+                        val parentPair: Set<String>?,
+                        val implicitParents: Pair<PersonEntity, PersonEntity>?
                     )
 
                     val busSpecs = mutableListOf<FamilyBusSpec>()
@@ -335,22 +311,17 @@ fun FamilyTreeCanvas(
                         val parents = parentIds.mapNotNull { personMap[it] }
                         if (parents.isEmpty() || children.isEmpty()) continue
 
+                        var parentPair: Set<String>? = null
+                        var implicitParents: Pair<PersonEntity, PersonEntity>? = null
                         val (stemX, stemY) = if (parents.size >= 2) {
                             val p1 = parents[0]
                             val p2 = parents[1]
+                            val pair = setOf(p1.id, p2.id)
+                            parentPair = pair
                             val midX = (centerX(p1) + centerX(p2)) / 2f
                             val sameRow = abs(p1.posY - p2.posY) < 10f
-                            if (sameRow && setOf(p1.id, p2.id) !in partnerPairs) {
-                                val left = if (p1.posX <= p2.posX) p1 else p2
-                                val right = if (p1.posX <= p2.posX) p2 else p1
-                                drawLine(
-                                    color = lineColor.copy(alpha = 0.45f),
-                                    start = Offset(avatarRightX(left), avatarCenterY(left)),
-                                    end = Offset(avatarLeftX(right), avatarCenterY(right)),
-                                    strokeWidth = 1.6.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    pathEffect = fineDash
-                                )
+                            if (sameRow && pair !in partnerPairs) {
+                                implicitParents = p1 to p2
                             }
                             val startY = if (sameRow) avatarCenterY(p1) else maxOf(topY(p1), topY(p2)) + cardHeightPx
                             Pair(midX, startY)
@@ -367,27 +338,112 @@ fun FamilyTreeCanvas(
                                 minChildTopY = children.minOf { topY(it) },
                                 busMinX = minOf(stemX, childXs.min()),
                                 busMaxX = maxOf(stemX, childXs.max()),
-                                children = children
+                                children = children,
+                                parentPair = parentPair,
+                                implicitParents = implicitParents
                             )
                         )
                     }
 
-                    data class HSeg(val y: Float, val x1: Float, val x2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
-                    data class VSeg(val x: Float, val y1: Float, val y2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
+                    // Sort specs so branch colors are deterministic and R28 can match MARRIED lines to branch colors
+                    val sortedBusSpecs = busSpecs.sortedBy { it.busMaxX - it.busMinX }
+                    val coupleBranchColor = mutableMapOf<Set<String>, androidx.compose.ui.graphics.Color>()
+                    for ((specIndex, spec) in sortedBusSpecs.withIndex()) {
+                        val branchColor = branchColors[specIndex % branchColors.size]
+                        spec.parentPair?.let { pair ->
+                            if (pair !in coupleBranchColor) {
+                                coupleBranchColor[pair] = branchColor
+                            }
+                        }
+                    }
+
+                    // Draw partnership horizontal lines at avatar-center height (R28: MARRIED matches branch color)
+                    for (rel in relationships) {
+                        if (rel.type != RelationshipType.PARTNERSHIP) continue
+                        val from = personMap[rel.fromPersonId] ?: continue
+                        val to = personMap[rel.toPersonId] ?: continue
+
+                        val left = if (from.posX <= to.posX) from else to
+                        val right = if (from.posX <= to.posX) to else from
+                        val sub = PartnershipSubType.fromName(rel.subType)
+
+                        val y1 = avatarCenterY(left)
+                        val y2 = avatarCenterY(right)
+                        val startX = avatarRightX(left)
+                        val endX = avatarLeftX(right)
+
+                        val marriedColor = coupleBranchColor[setOf(from.id, to.id)] ?: partnerColor
+                        val (pColor, pWidth, pEffect) = when {
+                            sub.isFormer -> Triple(errorColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
+                            sub == PartnershipSubType.MARRIED -> Triple(marriedColor, partnerStrokeWidth, null)
+                            sub == PartnershipSubType.WIDOWED -> Triple(partnerColor.copy(alpha = 0.75f), 2.dp.toPx(), null)
+                            else -> Triple(lineColor.copy(alpha = 0.7f), 2.dp.toPx(), dashEffect)
+                        }
+
+                        drawLine(
+                            color = pColor,
+                            start = Offset(startX, y1),
+                            end = Offset(endX, y2),
+                            strokeWidth = pWidth,
+                            cap = StrokeCap.Round,
+                            pathEffect = pEffect
+                        )
+                    }
+
+                    // Draw implicit dashed lines for non-partner co-parents on same row
+                    for (spec in sortedBusSpecs) {
+                        val (p1, p2) = spec.implicitParents ?: continue
+                        val left = if (p1.posX <= p2.posX) p1 else p2
+                        val right = if (p1.posX <= p2.posX) p2 else p1
+                        drawLine(
+                            color = lineColor.copy(alpha = 0.45f),
+                            start = Offset(avatarRightX(left), avatarCenterY(left)),
+                            end = Offset(avatarLeftX(right), avatarCenterY(right)),
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            pathEffect = fineDash
+                        )
+                    }
+
+                    data class HSeg(var y: Float, var x1: Float, var x2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
+                    data class VSeg(var x: Float, var y1: Float, var y2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
+                    data class CornerArc(val startX: Float, val startY: Float, val ctrlX: Float, val ctrlY: Float, val endX: Float, val endY: Float, val color: androidx.compose.ui.graphics.Color)
 
                     val hSegs = mutableListOf<HSeg>()
                     val vSegs = mutableListOf<VSeg>()
+                    val cornerArcs = mutableListOf<CornerArc>()
 
-                    val laneSpacing = 12.dp.toPx()
+                    val minLineGap = 12.dp.toPx()
+                    val cornerRadius = 10.dp.toPx()
+
+                    // R21: Find a clear Y without colliding with parallel horizontal segments (no card avoidance)
+                    fun findClearY(desiredY: Float, x1: Float, x2: Float, familyId: Int): Float {
+                        val loX = minOf(x1, x2)
+                        val hiX = maxOf(x1, x2)
+                        fun isClear(cy: Float): Boolean = hSegs.none { h ->
+                            h.familyId != familyId &&
+                                loX <= h.x2 + 6f && hiX >= h.x1 - 6f &&
+                                abs(h.y - cy) < minLineGap
+                        }
+                        if (isClear(desiredY)) return desiredY
+                        for (step in 1..12) {
+                            val delta = step * minLineGap
+                            if (isClear(desiredY - delta)) return desiredY - delta
+                            if (isClear(desiredY + delta)) return desiredY + delta
+                        }
+                        return desiredY
+                    }
+
+                    val laneSpacing = minLineGap
                     val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
-                    for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
+                    for ((specIndex, spec) in sortedBusSpecs.withIndex()) {
                         val branchColor = branchColors[specIndex % branchColors.size]
                         if (spec.minChildTopY <= spec.stemY + 8f) {
                             for (child in spec.children) {
                                 val cx = centerX(child)
                                 val cy = topY(child)
                                 val midX = (spec.stemX + cx) / 2f
-                                val entryY = cy - 16.dp.toPx()
+                                val entryY = findClearY(cy - 16.dp.toPx(), minOf(midX, cx), maxOf(midX, cx), specIndex)
                                 hSegs.add(HSeg(spec.stemY, minOf(spec.stemX, midX), maxOf(spec.stemX, midX), branchColor, specIndex))
                                 vSegs.add(VSeg(midX, minOf(spec.stemY, entryY), maxOf(spec.stemY, entryY), branchColor, specIndex))
                                 hSegs.add(HSeg(entryY, minOf(midX, cx), maxOf(midX, cx), branchColor, specIndex))
@@ -413,17 +469,108 @@ fun FamilyTreeCanvas(
                         val maxBusY = spec.minChildTopY - 10.dp.toPx()
                         val minBusY = spec.stemY + 10.dp.toPx()
                         val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
-                        val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                        val clampedBusY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                        val busY = findClearY(clampedBusY, spec.busMinX, spec.busMaxX, specIndex)
 
-                        if (abs(spec.busMaxX - spec.busMinX) > 1f) {
-                            hSegs.add(HSeg(busY, spec.busMinX, spec.busMaxX, branchColor, specIndex))
+                        val busSpan = abs(spec.busMaxX - spec.busMinX)
+                        var hLeft = spec.busMinX
+                        var hRight = spec.busMaxX
+                        var stemEndY = busY
+
+                        // R18: Round outer 90-degree bus corners
+                        if (busSpan > 2f) {
+                            // Left outer corner at busMinX
+                            val leftChild = spec.children.firstOrNull { abs(centerX(it) - spec.busMinX) < 1f }
+                            if (abs(spec.stemX - spec.busMinX) < 1f && leftChild == null) {
+                                val r = minOf(cornerRadius, busSpan / 2f, abs(busY - spec.stemY) / 2f)
+                                if (r > 2f) {
+                                    hLeft = spec.busMinX + r
+                                    stemEndY = busY - r
+                                    cornerArcs.add(CornerArc(spec.busMinX, busY - r, spec.busMinX, busY, spec.busMinX + r, busY, branchColor))
+                                }
+                            } else if (leftChild != null && abs(spec.stemX - spec.busMinX) >= 1f) {
+                                val cy = topY(leftChild)
+                                val r = minOf(cornerRadius, busSpan / 2f, abs(cy - busY) / 2f)
+                                if (r > 2f) {
+                                    hLeft = spec.busMinX + r
+                                    cornerArcs.add(CornerArc(spec.busMinX + r, busY, spec.busMinX, busY, spec.busMinX, busY + r, branchColor))
+                                }
+                            }
+
+                            // Right outer corner at busMaxX
+                            val rightChild = spec.children.firstOrNull { abs(centerX(it) - spec.busMaxX) < 1f }
+                            if (abs(spec.stemX - spec.busMaxX) < 1f && rightChild == null) {
+                                val r = minOf(cornerRadius, busSpan / 2f, abs(busY - spec.stemY) / 2f)
+                                if (r > 2f) {
+                                    hRight = spec.busMaxX - r
+                                    stemEndY = busY - r
+                                    cornerArcs.add(CornerArc(spec.busMaxX, busY - r, spec.busMaxX, busY, spec.busMaxX - r, busY, branchColor))
+                                }
+                            } else if (rightChild != null && abs(spec.stemX - spec.busMaxX) >= 1f) {
+                                val cy = topY(rightChild)
+                                val r = minOf(cornerRadius, busSpan / 2f, abs(cy - busY) / 2f)
+                                if (r > 2f) {
+                                    hRight = spec.busMaxX - r
+                                    cornerArcs.add(CornerArc(spec.busMaxX - r, busY, spec.busMaxX, busY, spec.busMaxX, busY + r, branchColor))
+                                }
+                            }
+
+                            if (hRight > hLeft) {
+                                hSegs.add(HSeg(busY, hLeft, hRight, branchColor, specIndex))
+                            }
                         }
-                        vSegs.add(VSeg(spec.stemX, minOf(spec.stemY, busY), maxOf(spec.stemY, busY), branchColor, specIndex))
+
+                        vSegs.add(VSeg(spec.stemX, minOf(spec.stemY, stemEndY), maxOf(spec.stemY, stemEndY), branchColor, specIndex))
 
                         for (child in spec.children) {
                             val cx = centerX(child)
                             val cy = topY(child)
-                            vSegs.add(VSeg(cx, minOf(busY, cy), maxOf(busY, cy), branchColor, specIndex))
+                            var childStartY = busY
+                            if (busSpan > 2f) {
+                                val isLeftOuter = abs(cx - spec.busMinX) < 1f && abs(spec.stemX - spec.busMinX) >= 1f
+                                val isRightOuter = abs(cx - spec.busMaxX) < 1f && abs(spec.stemX - spec.busMaxX) >= 1f
+                                if (isLeftOuter || isRightOuter) {
+                                    val r = minOf(cornerRadius, busSpan / 2f, abs(cy - busY) / 2f)
+                                    if (r > 2f) childStartY = busY + r
+                                }
+                            }
+                            vSegs.add(VSeg(cx, minOf(childStartY, cy), maxOf(childStartY, cy), branchColor, specIndex))
+                        }
+                    }
+
+                    // R21: Separate parallel vertical segments from different families
+                    for (i in vSegs.indices) {
+                        val v = vSegs[i]
+                        val vTop = minOf(v.y1, v.y2)
+                        val vBot = maxOf(v.y1, v.y2)
+                        fun isVClear(cx: Float): Boolean {
+                            for (j in 0 until i) {
+                                val o = vSegs[j]
+                                if (o.familyId != v.familyId &&
+                                    abs(o.x - cx) < minLineGap &&
+                                    vTop < maxOf(o.y1, o.y2) - 4f &&
+                                    vBot > minOf(o.y1, o.y2) + 4f
+                                ) return false
+                            }
+                            return true
+                        }
+                        if (!isVClear(v.x)) {
+                            val origX = v.x
+                            var newX = origX
+                            for (step in 1..6) {
+                                val delta = step * minLineGap
+                                if (isVClear(origX - delta)) { newX = origX - delta; break }
+                                if (isVClear(origX + delta)) { newX = origX + delta; break }
+                            }
+                            if (newX != origX) {
+                                v.x = newX
+                                for (h in hSegs) {
+                                    if (h.familyId == v.familyId && (abs(h.y - v.y1) < 2f || abs(h.y - v.y2) < 2f)) {
+                                        h.x1 = minOf(h.x1, newX)
+                                        h.x2 = maxOf(h.x2, newX)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -435,6 +582,19 @@ fun FamilyTreeCanvas(
                             end = Offset(h.x2, h.y),
                             strokeWidth = strokeWidth,
                             cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Draw R18 rounded outer corners
+                    for (arc in cornerArcs) {
+                        val arcPath = Path().apply {
+                            moveTo(arc.startX, arc.startY)
+                            quadraticTo(arc.ctrlX, arc.ctrlY, arc.endX, arc.endY)
+                        }
+                        drawPath(
+                            path = arcPath,
+                            color = arc.color,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                         )
                     }
 

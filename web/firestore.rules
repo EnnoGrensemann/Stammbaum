@@ -153,5 +153,18 @@ service cloud.firestore {
       allow create, update: if isEditor() && isValidPortrait(request.resource.data, personId);
       allow delete: if isEditor();
     }
+
+    match /treeConfig/{configId} {
+      allow get, list: if isFamilyMember();
+      allow create, update: if isEditor()
+        && request.resource.data.keys().hasAll(["siblingRank", "coupleOrder", "updatedAt", "updatedByUid"])
+        && request.resource.data.keys().hasOnly(["siblingRank", "coupleOrder", "updatedAt", "updatedByUid"])
+        && request.resource.data.siblingRank is map
+        && request.resource.data.coupleOrder is map
+        && request.resource.data.updatedAt is number
+        && request.resource.data.updatedByUid is string
+        && request.resource.data.updatedByUid == request.auth.uid;
+      allow delete: if isEditor();
+    }
   }
 }

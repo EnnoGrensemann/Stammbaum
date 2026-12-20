@@ -9,6 +9,7 @@ import {
 import { edgeKey, MindmapEdge } from '../layout/mindmapLayout';
 import { formatExtendedLabel, isFormerPartnership } from '../layout/relationshipResolver';
 import { CanvasViewMode, displayLifeSpan, fullNameOf, PositionedPerson, Relationship } from '../types';
+import { DEFAULT_TREE_RULES, TreeRules } from '../types/treeRules';
 
 interface FamilyCanvasProps {
   persons: PositionedPerson[];
@@ -24,6 +25,7 @@ interface FamilyCanvasProps {
   pathStartId: string | null;
   pathEndId: string | null;
   showAllExtended: boolean;
+  rules?: TreeRules;
   scale: number;
   pan: { x: number; y: number };
   onTransformChange: (scale: number, pan: { x: number; y: number }) => void;
@@ -46,6 +48,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
   pathStartId,
   pathEndId,
   showAllExtended,
+  rules = DEFAULT_TREE_RULES,
   scale,
   pan,
   onTransformChange,
@@ -156,31 +159,6 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
     const partnerPairs = new Set<string>();
     const partnerEls: React.ReactNode[] = [];
 
-    for (const rel of relationships) {
-      if (rel.type !== 'PARTNERSHIP') continue;
-      const from = personMap.get(rel.fromPersonId);
-      const to = personMap.get(rel.toPersonId);
-      if (!from || !to) continue;
-      partnerPairs.add([from.id, to.id].sort().join('::'));
-      const left = from.posX <= to.posX ? from : to;
-      const right = from.posX <= to.posX ? to : from;
-      const former = isFormerPartnership(rel.subType);
-      const married = rel.subType === 'MARRIED';
-      partnerEls.push(
-        <line
-          key={`part-${rel.id}`}
-          x1={avatarRightX(left)}
-          y1={avatarCenterY(left)}
-          x2={avatarLeftX(right)}
-          y2={avatarCenterY(right)}
-          stroke={former ? 'var(--error)' : married ? 'var(--primary)' : 'var(--outline)'}
-          strokeWidth={married ? 2.5 : 2}
-          strokeDasharray={married || rel.subType === 'WIDOWED' ? undefined : '8 6'}
-          strokeLinecap="round"
-        />
-      );
-    }
-
     const childToParents = new Map<string, string[]>();
     for (const rel of relationships) {
       if (rel.type === 'PARENT_CHILD' && personMap.has(rel.fromPersonId) && personMap.has(rel.toPersonId)) {
@@ -202,12 +180,234 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       familyGroups.get(key)!.children.push(child);
     }
 
+    const coupleBranchColor = new Map<string, string>();
+    let colorIdx = 0;
+    for (const [, group] of familyGroups.entries()) {
+      if (group.parents.length === 0 || group.children.length === 0) continue;
+      const c = branchColors[colorIdx % branchColors.length];
+      colorIdx++;
+      if (group.parents.length >= 2) {
+        coupleBranchColor.set([group.parents[0].id, group.parents[1].id].sort().join('::'), c);
+      }
+    }
+
+    for (const rel of relationships) {
+      if (rel.type !== 'PARTNERSHIP') continue;
+      const from = personMap.get(rel.fromPersonId);
+      const to = personMap.get(rel.toPersonId);
+      if (!from || !to) continue;
+      const pairKey = [from.id, to.id].sort().join('::');
+      partnerPairs.add(pairKey);
+      const left = from.posX <= to.posX ? from : to;
+      const right = from.posX <= to.posX ? to : from;
+      const former = isFormerPartnership(rel.subType);
+      const married = rel.subType === 'MARRIED';
+      const x1 = avatarRightX(left);
+      const y1 = avatarCenterY(left);
+      const x2 = avatarLeftX(right);
+      const y2 = avatarCenterY(right);
+      const stroke = former
+        ? 'var(--error)'
+        : married
+        ? (rules.matchPartnerColorToBranch ? coupleBranchColor.get(pairKey) ?? 'var(--primary)' : 'var(--primary)')
+        : 'var(--outline)';
+      const strokeWidth = married ? 2.5 : 2;
+      const strokeDasharray =
+        rules.dashedNonMarried && !(married || rel.subType === 'WIDOWED') ? '8 6' : undefined;
+
+      const blockers = rules.avoidCardsPartnership
+        ? persons
+            .filter(
+              (p) =>
+                p.id !== left.id &&
+                p.id !== right.id &&
+                p.posX + CARD_WIDTH + 6 > x1 &&
+                p.posX - 6 < x2 &&
+                Math.min(y1, y2) <= p.posY + CARD_HEIGHT + 6 &&
+                Math.max(y1, y2) >= p.posY - 6
+            )
+            .sort((a, b) => a.posX - b.posX)
+        : [];
+
+      if (blockers.length === 0) {
+        partnerEls.push(
+          <line
+            key={`part-${rel.id}`}
+            x1={x1}
+            y1={y1}
+            x2={x2}
+            y2={y2}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeDasharray={strokeDasharray}
+            strokeLinecap="round"
+          />
+        );
+      } else {
+        let d = `M ${x1} ${y1}`;
+        let curX = x1;
+        for (const b of blockers) {
+          const entryX = Math.max(curX, b.posX - 10);
+          const exitX = Math.min(x2, b.posX + CARD_WIDTH + 10);
+          const bypassY = b.posY - 12;
+          d += ` L ${entryX} ${y1} L ${entryX} ${bypassY} L ${exitX} ${bypassY} L ${exitX} ${y2}`;
+          curX = exitX;
+        }
+        d += ` L ${x2} ${y2}`;
+        partnerEls.push(
+          <path
+            key={`part-${rel.id}`}
+            d={d}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeDasharray={strokeDasharray}
+            strokeLinecap="round"
+          />
+        );
+      }
+    }
+
     interface HSeg { key: string; y: number; x1: number; x2: number; color: string }
     interface VSeg { key: string; x: number; y1: number; y2: number; color: string }
 
     const hSegs: HSeg[] = [];
     const vSegs: VSeg[] = [];
     const copEls: React.ReactNode[] = [];
+    const cornerEls: React.ReactNode[] = [];
+    const usedLanesByBand = new Map<number, [number, number][]>();
+    const MIN_LINE_GAP = 12;
+
+    const findClearY = (y0: number, minX: number, maxX: number): number => {
+      if (!rules.avoidCardsHorizontal && !rules.separateParallelLines) return y0;
+      const isClear = (y: number) => {
+        if (rules.avoidCardsHorizontal) {
+          const hit = persons.some(
+            (p) => maxX > p.posX - 8 && minX < p.posX + CARD_WIDTH + 8 && y >= p.posY - 8 && y <= p.posY + CARD_HEIGHT + 8
+          );
+          if (hit) return false;
+        }
+        if (rules.separateParallelLines) {
+          const tooClose = hSegs.some(
+            (h) => Math.abs(h.y - y) < MIN_LINE_GAP && maxX >= h.x1 - 8 && minX <= h.x2 + 8
+          );
+          if (tooClose) return false;
+        }
+        return true;
+      };
+      if (isClear(y0)) return y0;
+      for (let k = 1; k <= 12; k++) {
+        if (isClear(y0 - k * MIN_LINE_GAP)) return y0 - k * MIN_LINE_GAP;
+        if (isClear(y0 + k * MIN_LINE_GAP)) return y0 + k * MIN_LINE_GAP;
+      }
+      return y0;
+    };
+
+    const findClearX = (x0: number, yMin: number, yMax: number, key: string, skipIds: Set<string>): number => {
+      const isClear = (x: number) => {
+        if (rules.avoidCardsVertical) {
+          const hit = persons.some(
+            (p) =>
+              !skipIds.has(p.id) &&
+              x >= p.posX - 8 &&
+              x <= p.posX + CARD_WIDTH + 8 &&
+              yMax > p.posY - 6 &&
+              yMin < p.posY + CARD_HEIGHT + 6
+          );
+          if (hit) return false;
+        }
+        if (rules.separateParallelLines) {
+          const tooClose = vSegs.some(
+            (v) => v.key !== key && Math.abs(v.x - x) < MIN_LINE_GAP && yMax > v.y1 + 4 && yMin < v.y2 - 4
+          );
+          if (tooClose) return false;
+        }
+        return true;
+      };
+      if (isClear(x0)) return x0;
+      for (let k = 1; k <= 12; k++) {
+        if (isClear(x0 - k * MIN_LINE_GAP)) return x0 - k * MIN_LINE_GAP;
+        if (isClear(x0 + k * MIN_LINE_GAP)) return x0 + k * MIN_LINE_GAP;
+      }
+      return x0;
+    };
+
+    const pushH = (key: string, y: number, x1: number, x2: number, color: string) => {
+      if (Math.abs(x2 - x1) < 0.5) return;
+      hSegs.push({ key, y, x1: Math.min(x1, x2), x2: Math.max(x1, x2), color });
+    };
+
+    const addVSeg = (
+      key: string,
+      x: number,
+      yStart: number,
+      yEnd: number,
+      color: string,
+      endpointSkipIds: Set<string>
+    ) => {
+      const yMin = Math.min(yStart, yEnd);
+      const yMax = Math.max(yStart, yEnd);
+      if (yMax - yMin < 0.5) return;
+
+      const blockers = rules.avoidCardsVertical
+        ? persons
+            .filter(
+              (p) =>
+                !endpointSkipIds.has(p.id) &&
+                x >= p.posX - 8 &&
+                x <= p.posX + CARD_WIDTH + 8 &&
+                yMax > p.posY - 8 &&
+                yMin < p.posY + CARD_HEIGHT + 8
+            )
+            .sort((a, b) => a.posY - b.posY)
+        : [];
+
+      if (blockers.length === 0) {
+        if (rules.separateParallelLines && yMax - yMin > 28) {
+          const overlappingParallel = vSegs.some(
+            (v) => v.key !== key && Math.abs(v.x - x) < MIN_LINE_GAP && yMax > v.y1 + 16 && yMin < v.y2 - 16
+          );
+          if (overlappingParallel) {
+            const jogTop = yMin + 12;
+            const jogBot = yMax - 12;
+            const clearX = findClearX(x, jogTop, jogBot, key, endpointSkipIds);
+            if (Math.abs(clearX - x) >= 1) {
+              vSegs.push({ key, x, y1: yMin, y2: jogTop, color });
+              pushH(key, jogTop, x, clearX, color);
+              vSegs.push({ key, x: clearX, y1: jogTop, y2: jogBot, color });
+              pushH(key, jogBot, x, clearX, color);
+              vSegs.push({ key, x, y1: jogBot, y2: yMax, color });
+              return;
+            }
+          }
+        }
+        vSegs.push({ key, x, y1: yMin, y2: yMax, color });
+        return;
+      }
+
+      let curY = yMin;
+      for (const b of blockers) {
+        const entryY = Math.max(curY, b.posY - 12);
+        const exitY = Math.min(yMax, b.posY + CARD_HEIGHT + 12);
+        if (entryY > curY + 0.5) {
+          vSegs.push({ key, x, y1: curY, y2: entryY, color });
+        }
+        const dl = b.posX - 16;
+        const dr = b.posX + CARD_WIDTH + 16;
+        const preferredDetour = Math.abs(x - dl) <= Math.abs(x - dr) ? dl : dr;
+        const detourX = findClearX(preferredDetour, entryY, exitY, key, endpointSkipIds);
+        const safeEntryY = findClearY(entryY, Math.min(x, detourX), Math.max(x, detourX));
+        const safeExitY = findClearY(exitY, Math.min(x, detourX), Math.max(x, detourX));
+        pushH(key, safeEntryY, x, detourX, color);
+        vSegs.push({ key, x: detourX, y1: safeEntryY, y2: safeExitY, color });
+        pushH(key, safeExitY, x, detourX, color);
+        curY = safeExitY;
+      }
+      if (yMax > curY + 0.5) {
+        vSegs.push({ key, x, y1: curY, y2: yMax, color });
+      }
+    };
+
     let specIdx = 0;
 
     for (const [key, group] of familyGroups.entries()) {
@@ -215,9 +415,11 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       if (parents.length === 0 || children.length === 0) continue;
       const color = branchColors[specIdx % branchColors.length];
       specIdx++;
+      const parentIdSet = new Set<string>(parents.map((p) => p.id));
 
       let stemX = 0;
       let stemY = 0;
+      const stemClearOffset = rules.stemBelowCardText ? 4 : -4;
       if (parents.length >= 2) {
         const [p1, p2] = parents;
         stemX = (centerX(p1) + centerX(p2)) / 2;
@@ -239,10 +441,10 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
             />
           );
         }
-        stemY = sameRow ? avatarCenterY(p1) : Math.max(topY(p1), topY(p2)) + CARD_HEIGHT;
+        stemY = sameRow ? avatarCenterY(p1) : Math.max(topY(p1), topY(p2)) + CARD_HEIGHT + stemClearOffset;
       } else {
         stemX = centerX(parents[0]);
-        stemY = topY(parents[0]) + CARD_HEIGHT - 4;
+        stemY = topY(parents[0]) + CARD_HEIGHT + stemClearOffset;
       }
 
       const minChildTopY = Math.min(...children.map((c) => topY(c)));
@@ -251,24 +453,60 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
           const cx = centerX(ch);
           const cy = topY(ch);
           const midX = (stemX + cx) / 2;
-          hSegs.push({ key, y: stemY, x1: Math.min(stemX, midX), x2: Math.max(stemX, midX), color });
-          vSegs.push({ key, x: midX, y1: Math.min(stemY, cy - 16), y2: Math.max(stemY, cy - 16), color });
-          hSegs.push({ key, y: cy - 16, x1: Math.min(midX, cx), x2: Math.max(midX, cx), color });
-          vSegs.push({ key, x: cx, y1: Math.min(cy - 16, cy), y2: Math.max(cy - 16, cy), color });
+          pushH(key, stemY, stemX, midX, color);
+          addVSeg(key, midX, stemY, cy - 16, color, new Set());
+          pushH(key, cy - 16, midX, cx, color);
+          addVSeg(key, cx, cy - 16, cy, color, new Set([ch.id]));
         }
       } else {
-        const busY = Math.min(minChildTopY - 10, Math.max(stemY + 10, minChildTopY - VERTICAL_GAP * 0.3));
         const childXs = children.map((c) => centerX(c));
         const minX = Math.min(stemX, ...childXs);
         const maxX = Math.max(stemX, ...childXs);
-        if (Math.abs(maxX - minX) > 1) {
-          hSegs.push({ key, y: busY, x1: minX, x2: maxX, color });
+        let lane = 0;
+        if (rules.steppedBusLanes) {
+          const bandKey = Math.round(minChildTopY / 20);
+          while (true) {
+            const lk = bandKey * 100 + lane;
+            const occ = usedLanesByBand.get(lk) ?? [];
+            if (!occ.some(([a, b]) => minX <= b + 8 && maxX >= a - 8)) {
+              occ.push([minX, maxX]);
+              usedLanesByBand.set(lk, occ);
+              break;
+            }
+            lane++;
+          }
         }
-        vSegs.push({ key, x: stemX, y1: Math.min(stemY, busY), y2: Math.max(stemY, busY), color });
+        const rawBusY = Math.min(
+          minChildTopY - 10,
+          Math.max(stemY + 10, minChildTopY - VERTICAL_GAP * 0.3 - lane * 12)
+        );
+        const busY = findClearY(rawBusY, minX, maxX);
+        const hasBus = Math.abs(maxX - minX) > 1;
+        const r = rules.roundedCorners && hasBus && maxX - minX > 24 && minChildTopY - busY > 14 ? 10 : 0;
+
+        if (hasBus) {
+          pushH(key, busY, minX + r, maxX - r, color);
+        }
+        const stemEndY = r > 0 && (Math.abs(stemX - minX) < 1 || Math.abs(stemX - maxX) < 1) ? busY - r : busY;
+        addVSeg(key, stemX, stemY, stemEndY, color, parentIdSet);
+        if (r > 0 && Math.abs(stemX - minX) < 1) {
+          cornerEls.push(<path key={`cr-s-${key}`} d={`M ${stemX} ${busY - r} Q ${stemX} ${busY} ${stemX + r} ${busY}`} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />);
+        } else if (r > 0 && Math.abs(stemX - maxX) < 1) {
+          cornerEls.push(<path key={`cr-s-${key}`} d={`M ${stemX} ${busY - r} Q ${stemX} ${busY} ${stemX - r} ${busY}`} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />);
+        }
+
         for (const ch of children) {
           const cx = centerX(ch);
           const cy = topY(ch);
-          vSegs.push({ key, x: cx, y1: Math.min(busY, cy), y2: Math.max(busY, cy), color });
+          const isLeftEdge = r > 0 && Math.abs(cx - minX) < 1 && Math.abs(cx - stemX) > 2;
+          const isRightEdge = r > 0 && Math.abs(cx - maxX) < 1 && Math.abs(cx - stemX) > 2;
+          const startY = isLeftEdge || isRightEdge ? busY + r : busY;
+          addVSeg(key, cx, startY, cy, color, new Set([ch.id]));
+          if (isLeftEdge) {
+            cornerEls.push(<path key={`cr-${ch.id}`} d={`M ${cx + r} ${busY} Q ${cx} ${busY} ${cx} ${busY + r}`} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />);
+          } else if (isRightEdge) {
+            cornerEls.push(<path key={`cr-${ch.id}`} d={`M ${cx - r} ${busY} Q ${cx} ${busY} ${cx} ${busY + r}`} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" />);
+          }
         }
       }
     }
@@ -286,13 +524,15 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       />
     ));
 
-    // Render vertical segments with semicircle bridge-hop arcs at unconnected horizontal crossings
+    // Render vertical segments with optional semicircle bridge-hop arcs at unconnected horizontal crossings
     const hopR = 7;
     const vEls = vSegs.map((v, i) => {
-      const crossings = hSegs
-        .filter((h) => h.key !== v.key && v.x > h.x1 + 6 && v.x < h.x2 - 6 && h.y > v.y1 + hopR + 2 && h.y < v.y2 - hopR - 2)
-        .map((h) => h.y)
-        .sort((a, b) => a - b);
+      const crossings = rules.bridgeHops
+        ? hSegs
+            .filter((h) => h.key !== v.key && v.x > h.x1 + 4 && v.x < h.x2 - 4 && h.y >= v.y1 - 2 && h.y < v.y2 - hopR - 2)
+            .map((h) => h.y)
+            .sort((a, b) => a - b)
+        : [];
 
       if (crossings.length === 0) {
         return (
@@ -312,7 +552,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       const clusters: Array<[number, number]> = [];
       for (const cy of crossings) {
         const last = clusters[clusters.length - 1];
-        if (last && cy - last[1] <= hopR * 2.6) {
+        if (rules.mergeCloseBridges && last && cy - last[1] <= hopR * 2.6) {
           last[1] = cy;
         } else {
           clusters.push([cy, cy]);
@@ -321,8 +561,8 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
 
       let d = `M ${v.x} ${v.y1}`;
       for (const [cStart, cEnd] of clusters) {
-        const topArc = cStart - hopR;
-        const botArc = cEnd + hopR;
+        const topArc = Math.max(v.y1, cStart - hopR);
+        const botArc = Math.min(v.y2, cEnd + hopR);
         const r = (botArc - topArc) / 2;
         d += ` L ${v.x} ${topArc} A ${r} ${r} 0 0 1 ${v.x} ${botArc}`;
       }
@@ -339,11 +579,15 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       );
     });
 
-    const visibleExtended = relationships.filter((rel) => {
-      if (rel.type !== 'EXTENDED') return false;
-      const sameFirst = firstDeg.get(rel.fromPersonId) !== undefined && firstDeg.get(rel.fromPersonId) === firstDeg.get(rel.toPersonId);
-      return !sameFirst || showAllExtended;
-    });
+    const visibleExtended = rules.showExtendedArcs
+      ? relationships.filter((rel) => {
+          if (rel.type !== 'EXTENDED') return false;
+          const sameFirst =
+            firstDeg.get(rel.fromPersonId) !== undefined &&
+            firstDeg.get(rel.fromPersonId) === firstDeg.get(rel.toPersonId);
+          return !sameFirst || showAllExtended || rules.showAllExtended;
+        })
+      : [];
 
     const extEls = visibleExtended.map((rel) => {
       const from = personMap.get(rel.fromPersonId);
@@ -353,9 +597,18 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       const y1 = topY(from);
       const x2 = centerX(to);
       const y2 = topY(to);
-      const lift = Math.min(110, 44 + Math.abs(x2 - x1) * 0.12);
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const interveningTop = rules.liftExtendedOverCards
+        ? persons
+            .filter((p) => p.id !== from.id && p.id !== to.id && centerX(p) >= minX - 20 && centerX(p) <= maxX + 20)
+            .reduce((acc, p) => Math.min(acc, topY(p)), Math.min(y1, y2))
+        : Math.min(y1, y2);
+      const lift = Math.min(rules.liftExtendedOverCards ? 140 : 110, 44 + Math.abs(x2 - x1) * 0.12);
       const ctrlX = (x1 + x2) / 2;
-      const ctrlY = Math.min(y1, y2) - lift;
+      const ctrlY = rules.liftExtendedOverCards
+        ? Math.min(Math.min(y1, y2) - lift, interveningTop - 48)
+        : Math.min(y1, y2) - lift;
       const apexY = 0.25 * y1 + 0.5 * ctrlY + 0.25 * y2;
       const label = formatExtendedLabel(rel, to.gender, true);
       return (
@@ -389,7 +642,7 @@ export const FamilyCanvas: React.FC<FamilyCanvasProps> = ({
       );
     });
 
-    return [...partnerEls, ...copEls, ...hEls, ...vEls, ...extEls];
+    return [...partnerEls, ...copEls, ...hEls, ...vEls, ...cornerEls, ...extEls];
   };
 
   const renderMindmapLines = () => {

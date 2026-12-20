@@ -83,7 +83,11 @@ class CloudSyncManager(
     private var personsListener: ListenerRegistration? = null
     private var relsListener: ListenerRegistration? = null
     private var portraitsListener: ListenerRegistration? = null
+    private var manualOrderListener: ListenerRegistration? = null
     private var latestRemoteRels: List<RelationshipEntity> = emptyList()
+
+    private val _manualOrder = MutableStateFlow(com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder())
+    val manualOrder: StateFlow<com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder> = _manualOrder.asStateFlow()
 
     init {
         runCatching {
@@ -211,6 +215,33 @@ class CloudSyncManager(
                 }
             }
         }
+
+        manualOrderListener = db.collection("treeConfig").document("manualOrder")
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null || !snap.exists()) return@addSnapshotListener
+                val rawSiblings = snap.get("siblingRank") as? Map<*, *>
+                val siblingRank = mutableMapOf<String, Int>()
+                rawSiblings?.forEach { (k, v) ->
+                    val key = k as? String ?: return@forEach
+                    val num = (v as? Number)?.toInt() ?: return@forEach
+                    siblingRank[key] = num
+                }
+                val rawCouples = snap.get("coupleOrder") as? Map<*, *>
+                val coupleOrder = mutableMapOf<String, Pair<String, String>>()
+                rawCouples?.forEach { (k, v) ->
+                    val key = k as? String ?: return@forEach
+                    val list = v as? List<*> ?: return@forEach
+                    if (list.size >= 2) {
+                        val a = list[0] as? String ?: return@forEach
+                        val b = list[1] as? String ?: return@forEach
+                        coupleOrder[key] = a to b
+                    }
+                }
+                _manualOrder.value = com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder(
+                    siblingRank = siblingRank,
+                    coupleOrder = coupleOrder
+                )
+            }
     }
 
     private suspend fun insertReadyRelationships(remotes: List<RelationshipEntity>) {
@@ -232,6 +263,7 @@ class CloudSyncManager(
         personsListener?.remove(); personsListener = null
         relsListener?.remove(); relsListener = null
         portraitsListener?.remove(); portraitsListener = null
+        manualOrderListener?.remove(); manualOrderListener = null
     }
 
     private suspend fun uploadLocalMissingAndNewer() {
@@ -426,5 +458,20 @@ class CloudSyncManager(
             orig.recycle()
             "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         }.getOrNull()
+    }
+
+    suspend fun saveManualOrder(order: com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder) {
+        _manualOrder.value = order
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            db.collection("treeConfig").document("manualOrder").set(
+                mapOf(
+                    "siblingRank" to order.siblingRank,
+                    "coupleOrder" to order.coupleOrder.mapValues { listOf(it.value.first, it.value.second) },
+                    "updatedAt" to System.currentTimeMillis(),
+                    "updatedByUid" to uid
+                )
+            ).await()
+        }
     }
 }

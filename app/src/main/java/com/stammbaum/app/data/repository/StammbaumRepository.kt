@@ -47,7 +47,10 @@ class StammbaumRepository(
         cloudSync?.deleteRelationshipAsync(relationshipId)
     }
 
-    suspend fun recomputeAndSaveLayout() = withContext(Dispatchers.IO) {
+    suspend fun recomputeAndSaveLayout(
+        manualOrder: com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder =
+            cloudSync?.manualOrder?.value ?: com.stammbaum.app.domain.AutoLayoutEngine.ManualLayoutOrder()
+    ) = withContext(Dispatchers.IO) {
         val allPersons = dao.getAllPersonsOnce()
         if (allPersons.isEmpty()) return@withContext
         var allRelationships = dao.getAllRelationshipsOnce()
@@ -62,7 +65,8 @@ class StammbaumRepository(
         val updated = com.stammbaum.app.domain.AutoLayoutEngine.layout(
             persons = allPersons,
             relationships = allRelationships,
-            forceAll = true
+            forceAll = true,
+            manualOrder = manualOrder
         )
         dao.updatePersons(updated)
     }
