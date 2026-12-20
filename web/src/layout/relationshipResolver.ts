@@ -148,3 +148,49 @@ export function resolveRelationsForPerson(
 
   return result;
 }
+
+export function findRedundantExtendedRelationshipIds(relationships: Relationship[]): string[] {
+  const parentsOf = new Map<string, Set<string>>();
+  const childrenOf = new Map<string, Set<string>>();
+  for (const rel of relationships) {
+    if (rel.type === 'PARENT_CHILD') {
+      if (!parentsOf.has(rel.toPersonId)) parentsOf.set(rel.toPersonId, new Set());
+      parentsOf.get(rel.toPersonId)!.add(rel.fromPersonId);
+      if (!childrenOf.has(rel.fromPersonId)) childrenOf.set(rel.fromPersonId, new Set());
+      childrenOf.get(rel.fromPersonId)!.add(rel.toPersonId);
+    }
+  }
+
+  const sharesParent = (a: string, b: string) => {
+    const pa = parentsOf.get(a);
+    const pb = parentsOf.get(b);
+    if (!pa || !pb) return false;
+    for (const p of pa) if (pb.has(p)) return true;
+    return false;
+  };
+
+  const isGrandparent = (gp: string, gc: string) => {
+    for (const p of parentsOf.get(gc) ?? []) {
+      if (parentsOf.get(p)?.has(gp)) return true;
+    }
+    return false;
+  };
+
+  const isAuntUncle = (au: string, nn: string) => {
+    for (const p of parentsOf.get(nn) ?? []) {
+      if (sharesParent(au, p)) return true;
+    }
+    return false;
+  };
+
+  const redundant: string[] = [];
+  for (const rel of relationships) {
+    if (rel.type !== 'EXTENDED') continue;
+    const a = rel.fromPersonId;
+    const b = rel.toPersonId;
+    if (sharesParent(a, b) || isGrandparent(a, b) || isGrandparent(b, a) || isAuntUncle(a, b) || isAuntUncle(b, a)) {
+      redundant.push(rel.id);
+    }
+  }
+  return redundant;
+}

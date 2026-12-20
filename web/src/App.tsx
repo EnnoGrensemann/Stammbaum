@@ -13,6 +13,7 @@ import {
   LogIn,
   LogOut,
   Moon,
+  Network,
   Plus,
   Search,
   Shield,
@@ -29,6 +30,7 @@ import { PersonEditorModal } from './components/PersonEditorModal';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import { CARD_HEIGHT, CARD_WIDTH } from './layout/autoLayout';
 import { computeMindmapLayout, findShortestPath, MindmapEdge } from './layout/mindmapLayout';
+import { findRedundantExtendedRelationshipIds } from './layout/relationshipResolver';
 import {
   CanvasViewMode,
   FamilyMember,
@@ -610,6 +612,23 @@ export default function App() {
             </button>
             <button className="tonal-fab" title="Alles einpassen" onClick={() => fitToScreen()}>
               <Crosshair size={20} />
+            </button>
+            <button
+              className="tonal-fab"
+              title="Stammbaum aufräumen"
+              onClick={async () => {
+                if (canEdit) {
+                  const redundantIds = findRedundantExtendedRelationshipIds(relationships);
+                  if (redundantIds.length > 0) {
+                    await Promise.all(redundantIds.map((id) => deleteDoc(doc(db, 'relationships', id))));
+                  }
+                }
+                setSelectedPersonId(null);
+                setSelectedEdge(null);
+                fitToScreen();
+              }}
+            >
+              <Network size={20} />
             </button>
           </>
         )}

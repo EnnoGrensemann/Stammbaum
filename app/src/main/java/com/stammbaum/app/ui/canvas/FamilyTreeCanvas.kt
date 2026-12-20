@@ -320,13 +320,19 @@ fun FamilyTreeCanvas(
                         familyGroups.getOrPut(key) { mutableListOf() }.add(child)
                     }
 
+                    fun leftX(p: PersonEntity) = p.posX * density.density
+                    fun rightX(p: PersonEntity) = leftX(p) + cardWidthPx
+                    fun bottomY(p: PersonEntity) = topY(p) + cardHeightPx
+
                     data class FamilyBusSpec(
                         val stemX: Float,
                         val stemY: Float,
                         val minChildTopY: Float,
                         val busMinX: Float,
                         val busMaxX: Float,
-                        val children: List<PersonEntity>
+                        val children: List<PersonEntity>,
+                        val parentIds: Set<String>,
+                        val childIds: Set<String>
                     )
 
                     val busSpecs = mutableListOf<FamilyBusSpec>()
@@ -367,50 +373,103 @@ fun FamilyTreeCanvas(
                                 minChildTopY = children.minOf { topY(it) },
                                 busMinX = minOf(stemX, childXs.min()),
                                 busMaxX = maxOf(stemX, childXs.max()),
-                                children = children
+                                children = children,
+                                parentIds = parents.map { it.id }.toSet(),
+                                childIds = children.map { it.id }.toSet()
                             )
                         )
                     }
 
+                    data class HSeg(val y: Float, val x1: Float, val x2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
+                    data class VSeg(val x: Float, val y1: Float, val y2: Float, val color: androidx.compose.ui.graphics.Color, val familyId: Int)
+                    data class JDot(val x: Float, val y: Float, val color: androidx.compose.ui.graphics.Color)
+
+                    val hSegs = mutableListOf<HSeg>()
+                    val vSegs = mutableListOf<VSeg>()
+                    val jDots = mutableListOf<JDot>()
+                    val cardPad = 6.dp.toPx()
+
+                    fun adjustBusYForCards(y0: Float, minX: Float, maxX: Float, skipIds: Set<String>): Float {
+                        fun hits(y: Float): Boolean {
+                            for (p in persons) {
+                                if (p.id in skipIds) continue
+                                if (rightX(p) + cardPad > minX && leftX(p) - cardPad < maxX &&
+                                    y > topY(p) - cardPad && y < bottomY(p) + cardPad
+                                ) {
+                                    return true
+                                }
+                            }
+                            return false
+                        }
+                        if (!hits(y0)) return y0
+                        val step = 14.dp.toPx()
+                        for (k in 1..4) {
+                            if (!hits(y0 - k * step)) return y0 - k * step
+                            if (!hits(y0 + k * step)) return y0 + k * step
+                        }
+                        return y0
+                    }
+
+                    fun addVerticalAvoidingCards(
+                        x: Float,
+                        y1: Float,
+                        y2: Float,
+                        color: androidx.compose.ui.graphics.Color,
+                        familyId: Int,
+                        skipIds: Set<String>
+                    ) {
+                        if (abs(y2 - y1) < 0.5f) return
+                        val top = minOf(y1, y2)
+                        val bot = maxOf(y1, y2)
+                        val blockers = persons.filter { p ->
+                            p.id !in skipIds &&
+                                x > leftX(p) - cardPad && x < rightX(p) + cardPad &&
+                                bottomY(p) + cardPad > top && topY(p) - cardPad < bot
+                        }.sortedBy { topY(it) }
+
+                        if (blockers.isEmpty()) {
+                            vSegs.add(VSeg(x, y1, y2, color, familyId))
+                            return
+                        }
+
+                        var curY = top
+                        for (b in blockers) {
+                            val entryY = (topY(b) - cardPad).coerceAtLeast(curY)
+                            val exitY = (bottomY(b) + cardPad).coerceAtMost(bot)
+                            if (entryY > curY + 0.5f) {
+                                vSegs.add(VSeg(x, curY, entryY, color, familyId))
+                            }
+                            val dl = leftX(b) - cardPad
+                            val dr = rightX(b) + cardPad
+                            val detourX = if (abs(x - dl) <= abs(x - dr)) dl else dr
+                            hSegs.add(HSeg(entryY, minOf(x, detourX), maxOf(x, detourX), color, familyId))
+                            vSegs.add(VSeg(detourX, entryY, exitY, color, familyId))
+                            hSegs.add(HSeg(exitY, minOf(x, detourX), maxOf(x, detourX), color, familyId))
+                            curY = exitY
+                        }
+                        if (bot > curY + 0.5f) {
+                            vSegs.add(VSeg(x, curY, bot, color, familyId))
+                        }
+                    }
+
                     val laneSpacing = 12.dp.toPx()
-                    val haloWidth = 6.dp.toPx()
                     val usedLanesByBand = mutableMapOf<Int, MutableList<Pair<Float, Float>>>()
                     for ((specIndex, spec) in busSpecs.sortedBy { it.busMaxX - it.busMinX }.withIndex()) {
                         val branchColor = branchColors[specIndex % branchColors.size]
+                        val skipIds = spec.parentIds + spec.childIds
                         if (spec.minChildTopY <= spec.stemY + 8f) {
-                            // Parents are beside or below child mini-tree: draw clean straight orthogonal segments
                             for (child in spec.children) {
                                 val cx = centerX(child)
                                 val cy = topY(child)
                                 val midX = (spec.stemX + cx) / 2f
-                                drawLine(
-                                    color = branchColor,
-                                    start = Offset(spec.stemX, spec.stemY),
-                                    end = Offset(midX, spec.stemY),
-                                    strokeWidth = strokeWidth,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = branchColor,
-                                    start = Offset(midX, spec.stemY),
-                                    end = Offset(midX, cy - 16.dp.toPx()),
-                                    strokeWidth = strokeWidth,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = branchColor,
-                                    start = Offset(midX, cy - 16.dp.toPx()),
-                                    end = Offset(cx, cy - 16.dp.toPx()),
-                                    strokeWidth = strokeWidth,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = branchColor,
-                                    start = Offset(cx, cy - 16.dp.toPx()),
-                                    end = Offset(cx, cy),
-                                    strokeWidth = strokeWidth,
-                                    cap = StrokeCap.Round
-                                )
+                                val entryY = cy - 16.dp.toPx()
+                                hSegs.add(HSeg(spec.stemY, minOf(spec.stemX, midX), maxOf(spec.stemX, midX), branchColor, specIndex))
+                                addVerticalAvoidingCards(midX, spec.stemY, entryY, branchColor, specIndex, skipIds)
+                                hSegs.add(HSeg(entryY, minOf(midX, cx), maxOf(midX, cx), branchColor, specIndex))
+                                addVerticalAvoidingCards(cx, entryY, cy, branchColor, specIndex, skipIds)
+                            }
+                            if (spec.children.size > 1) {
+                                jDots.add(JDot(spec.stemX, spec.stemY, branchColor))
                             }
                             continue
                         }
@@ -431,55 +490,98 @@ fun FamilyTreeCanvas(
 
                         val maxBusY = spec.minChildTopY - 10.dp.toPx()
                         val minBusY = spec.stemY + 10.dp.toPx()
-                        val rawBusY = spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing
-                        val busY = rawBusY.coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                        val rawBusY = (spec.minChildTopY - verticalGapPx * 0.30f - lane * laneSpacing)
+                            .coerceIn(minOf(minBusY, maxBusY), maxOf(minBusY, maxBusY))
+                        val busY = adjustBusYForCards(rawBusY, spec.busMinX, spec.busMaxX, skipIds)
 
-                        if (abs(spec.busMaxX - spec.busMinX) > 1f) {
-                            drawLine(
-                                color = branchColor,
-                                start = Offset(spec.busMinX, busY),
-                                end = Offset(spec.busMaxX, busY),
-                                strokeWidth = strokeWidth,
-                                cap = StrokeCap.Round
-                            )
+                        val hasBus = abs(spec.busMaxX - spec.busMinX) > 1f
+                        if (hasBus) {
+                            hSegs.add(HSeg(busY, spec.busMinX, spec.busMaxX, branchColor, specIndex))
                         }
 
-                        drawLine(
-                            color = backgroundColor,
-                            start = Offset(spec.stemX, spec.stemY + 4.dp.toPx()),
-                            end = Offset(spec.stemX, busY - 2.dp.toPx()),
-                            strokeWidth = haloWidth,
-                            cap = StrokeCap.Butt
-                        )
-                        drawLine(
-                            color = branchColor,
-                            start = Offset(spec.stemX, spec.stemY),
-                            end = Offset(spec.stemX, busY),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round
-                        )
+                        addVerticalAvoidingCards(spec.stemX, spec.stemY, busY, branchColor, specIndex, skipIds)
+                        if (hasBus) {
+                            jDots.add(JDot(spec.stemX, busY, branchColor))
+                        }
 
                         for (child in spec.children) {
                             val cx = centerX(child)
                             val cy = topY(child)
+                            addVerticalAvoidingCards(cx, busY, cy, branchColor, specIndex, skipIds)
+                            if (hasBus) {
+                                jDots.add(JDot(cx, busY, branchColor))
+                            }
+                        }
+                    }
+
+                    // Draw horizontal bus segments
+                    for (h in hSegs) {
+                        drawLine(
+                            color = h.color,
+                            start = Offset(h.x1, h.y),
+                            end = Offset(h.x2, h.y),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Draw vertical segments with bridge-hop arcs over unconnected horizontal crossings
+                    val hopR = 6.dp.toPx()
+                    for (v in vSegs) {
+                        val yTop = minOf(v.y1, v.y2)
+                        val yBot = maxOf(v.y1, v.y2)
+                        val crossings = hSegs.filter { h ->
+                            h.familyId != v.familyId &&
+                                v.x > h.x1 + 4f && v.x < h.x2 - 4f &&
+                                h.y > yTop + hopR && h.y < yBot - hopR
+                        }.map { it.y }.sorted()
+
+                        if (crossings.isEmpty()) {
                             drawLine(
-                                color = backgroundColor,
-                                start = Offset(cx, busY + 2.dp.toPx()),
-                                end = Offset(cx, cy - 2.dp.toPx()),
-                                strokeWidth = haloWidth,
-                                cap = StrokeCap.Butt
-                            )
-                            drawLine(
-                                color = branchColor,
-                                start = Offset(cx, busY),
-                                end = Offset(cx, cy),
+                                color = v.color,
+                                start = Offset(v.x, yTop),
+                                end = Offset(v.x, yBot),
                                 strokeWidth = strokeWidth,
                                 cap = StrokeCap.Round
+                            )
+                        } else {
+                            val path = Path().apply {
+                                moveTo(v.x, yTop)
+                                for (hy in crossings) {
+                                    lineTo(v.x, hy - hopR)
+                                    arcTo(
+                                        rect = androidx.compose.ui.geometry.Rect(
+                                            v.x - hopR,
+                                            hy - hopR,
+                                            v.x + hopR,
+                                            hy + hopR
+                                        ),
+                                        startAngleDegrees = -90f,
+                                        sweepAngleDegrees = 180f,
+                                        forceMoveTo = false
+                                    )
+                                }
+                                lineTo(v.x, yBot)
+                            }
+                            drawPath(
+                                path = path,
+                                color = v.color,
+                                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                             )
                         }
                     }
 
-                    // 3. Extended direct relationships as curved arcs routing cleanly above avatars
+                    // Draw filled junction dots at connected T-junctions
+                    val dotRadius = 3.5.dp.toPx()
+                    for (d in jDots) {
+                        drawCircle(
+                            color = d.color,
+                            radius = dotRadius,
+                            center = Offset(d.x, d.y)
+                        )
+                    }
+
+                    // 3. Extended direct relationships as curved arcs routing cleanly above avatars and intervening cards
                     for (rel in visibleExtended) {
                         val from = personMap[rel.fromPersonId] ?: continue
                         val to = personMap[rel.toPersonId] ?: continue
@@ -488,8 +590,17 @@ fun FamilyTreeCanvas(
                         val x2 = centerX(to)
                         val y2 = topY(to)
                         val arcLift = (44.dp.toPx() + abs(x2 - x1) * 0.12f).coerceAtMost(110.dp.toPx())
+                        val minSegX = minOf(x1, x2)
+                        val maxSegX = maxOf(x1, x2)
+                        var highestInterveningTop = minOf(y1, y2)
+                        for (p in persons) {
+                            if (p.id == rel.fromPersonId || p.id == rel.toPersonId) continue
+                            if (rightX(p) > minSegX && leftX(p) < maxSegX && topY(p) < highestInterveningTop) {
+                                highestInterveningTop = topY(p)
+                            }
+                        }
                         val ctrlX = (x1 + x2) / 2f
-                        val ctrlY = minOf(y1, y2) - arcLift
+                        val ctrlY = minOf(minOf(y1, y2) - arcLift, highestInterveningTop - 36.dp.toPx())
 
                         val arcPath = Path().apply {
                             moveTo(x1, y1)
@@ -516,7 +627,16 @@ fun FamilyTreeCanvas(
                     val x2Dp = to.posX + AutoLayoutEngine.CARD_WIDTH / 2f
                     val y2Dp = to.posY
                     val arcLiftDp = (44f + abs(x2Dp - x1Dp) * 0.12f).coerceAtMost(110f)
-                    val ctrlYDp = minOf(y1Dp, y2Dp) - arcLiftDp
+                    val minSegXDp = minOf(x1Dp, x2Dp)
+                    val maxSegXDp = maxOf(x1Dp, x2Dp)
+                    var highestTopDp = minOf(y1Dp, y2Dp)
+                    for (p in persons) {
+                        if (p.id == rel.fromPersonId || p.id == rel.toPersonId) continue
+                        if (p.posX + AutoLayoutEngine.CARD_WIDTH > minSegXDp && p.posX < maxSegXDp && p.posY < highestTopDp) {
+                            highestTopDp = p.posY
+                        }
+                    }
+                    val ctrlYDp = minOf(minOf(y1Dp, y2Dp) - arcLiftDp, highestTopDp - 36f)
                     val apexXDp = (x1Dp + x2Dp) / 2f - 40f
                     val apexYDp = 0.25f * y1Dp + 0.5f * ctrlYDp + 0.25f * y2Dp - 12f
                     val label = RelationshipResolver.formatExtendedLabel(
