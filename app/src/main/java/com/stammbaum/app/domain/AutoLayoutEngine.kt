@@ -98,11 +98,8 @@ object AutoLayoutEngine {
     ): List<PersonEntity> {
         if (persons.isEmpty()) return emptyList()
 
-        val sortedPersons = persons.sortedBy { it.id }
-        val sortedRelationships = relationships.sortedBy { it.id }
-
-        val personIds = sortedPersons.map { it.id }.toSet()
-        val personMap = sortedPersons.associateBy { it.id }
+        val personIds = persons.map { it.id }.toSet()
+        val personMap = persons.associateBy { it.id }
 
         // 1st-degree adjacency (PARENT_CHILD, PARTNERSHIP, co-parents)
         val firstDegAdj = mutableMapOf<String, MutableSet<String>>()
@@ -111,7 +108,7 @@ object AutoLayoutEngine {
         val childrenOf = mutableMapOf<String, MutableList<String>>()
         val extendedNeighbors = mutableMapOf<String, MutableList<String>>()
 
-        for (rel in sortedRelationships) {
+        for (rel in relationships) {
             if (rel.fromPersonId !in personIds || rel.toPersonId !in personIds) continue
             when (rel.type) {
                 RelationshipType.PARENT_CHILD -> {
